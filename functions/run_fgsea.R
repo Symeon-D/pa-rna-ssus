@@ -186,17 +186,18 @@ run_fgsea <- function(fit,
                       seed        = 42,
                       nperm       = 10000,
                       save_dir    = NULL,
-                      padj_filter = NULL) {
+                      padj_filter = NULL,
+                      stats_list  = NULL) {   # named list contrast -> named numeric ranking vector (used instead of `fit`)
   
   # --- Input checks -----------------------------------------------------------
-  if (!inherits(fit, "MArrayLM")) {
-    stop("`fit` must be a MArrayLM object from limma::eBayes().")
+  if (is.null(stats_list) && !inherits(fit, "MArrayLM")) {
+    stop("`fit` must be a MArrayLM object from limma::eBayes() (or give `stats_list`).")
   }
   if (!is.list(pathways) || is.null(names(pathways))) {
     stop("`pathways` must be a named list of character vectors.")
   }
   
-  all_coefs <- colnames(fit$coefficients)
+  all_coefs <- if (!is.null(stats_list)) names(stats_list) else colnames(fit$coefficients)
   
   if (is.null(coef)) {
     coefs_to_run <- all_coefs
@@ -228,27 +229,31 @@ run_fgsea <- function(fit,
   for (cf in coefs_to_run) {
     message("\n─── ", cf, " ───")
     
+    if (!is.null(stats_list)) {
+      # ranking statistics computed by the differential-analysis engine (limma t, edgeR signed sqrt(F), DESeq2 Wald)
+      ranks <- stats_list[[cf]]
+      ranks <- ranks[is.finite(ranks) & !is.na(names(ranks))]
+      if (anyDuplicated(names(ranks))) {
+        warning("Duplicate gene ids in '", cf, "' - keeping the first occurrence.")
+        ranks <- ranks[!duplicated(names(ranks))]
+      }
+    } else {
     # Build ranked vector from moderated t-statistics
     tt <- limma::topTable(fit, coef = cf, number = Inf,
                           adjust.method = "BH", p.value = 1, sort.by = "t")
-    
     n_na <- sum(is.na(tt$t))
     if (n_na > 0) {
-      warning(sprintf(
-        "%d proteins with NA t-statistics in '%s' excluded from ranking.",
-        n_na, cf
-      ))
+      warning(sprintf("%d proteins with NA t-statistics in '%s' excluded from ranking.", n_na, cf))
       tt <- tt[!is.na(tt$t), ]
     }
-    
     ranks <- tt$t
     names(ranks) <- rownames(tt)
-    
     if (anyDuplicated(names(ranks))) {
-      warning("Duplicate rownames in '", cf, "' — keeping first occurrence.")
+      warning("Duplicate rownames in '", cf, "' - keeping first occurrence.")
       ranks <- ranks[!duplicated(names(ranks))]
     }
-    
+    }
+
     ranks <- sort(ranks, decreasing = TRUE)
     
     # Run fgsea

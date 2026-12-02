@@ -50,3 +50,13 @@ aggregate_counts <- function(counts, ids) {
   if (!anyDuplicated(ids)) { rownames(counts) <- ids; return(counts) }
   rowsum(counts, group = ids, reorder = FALSE)
 }
+
+# the OrgDb package names offered in the enrichment tab, and the registry entry that belongs to one
+orgdb_choices <- function() setNames(vapply(ORGANISMS, function(o) o$orgdb, character(1)), vapply(ORGANISMS, function(o) o$label, character(1)))
+orgdb_info <- function(orgdb) { for (o in ORGANISMS) if (identical(o$orgdb, orgdb)) return(o); NULL }
+orgdb_to_key <- function(orgdb) { for (k in names(ORGANISMS)) if (identical(ORGANISMS[[k]]$orgdb, orgdb)) return(k); NULL }
+
+# id type names: the app says SYMBOL / ENSEMBL / ENTREZ, AnnotationDbi says ENTREZID
+id_keytype <- function(type) switch(type, ENTREZ = "ENTREZID", ENTREZID = "ENTREZID", ENSEMBL = "ENSEMBL", "SYMBOL")
+# Ensembl ids lose their version (ENSG0000001.5 -> ENSG0000001); other ids are returned unchanged
+strip_ids <- function(x, type) if (identical(type, "ENSEMBL")) sub("\\.[0-9]+$", "", x) else x

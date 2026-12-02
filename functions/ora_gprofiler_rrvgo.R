@@ -125,7 +125,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
   }
 
   # Validate ora_method
-  valid_methods <- c("gprofiler", "genecodis", "clusterprofiler")
+  valid_methods <- c("gprofiler", "clusterprofiler")
   ora_method <- match.arg(ora_method, valid_methods, several.ok = TRUE)
 
   # Validate correction_method
@@ -135,19 +135,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
     c("BH", "bonferroni", "holm", "hochberg", "hommel", "BY"), several.ok = TRUE)
 
   # Organism format conversion
-  rrvgo_organism <- switch(organism,
-                           "org.Mm.eg.db" = "mmusculus",
-                           "org.Hs.eg.db" = "hsapiens",
-                           "org.Rn.eg.db" = "rnorvegicus",
-                           "org.Ce.eg.db" = "celegans",
-                           organism)
-
-  gc_organism <- switch(organism,
-                        "org.Mm.eg.db" = "Mus musculus",
-                        "org.Hs.eg.db" = "Homo sapiens",
-                        "org.Rn.eg.db" = "Rattus norvegicus",
-                        "org.Ce.eg.db" = "Caenorhabditis elegans",
-                        organism)
+  rrvgo_organism <- if (!is.null(orgdb_info(organism))) orgdb_info(organism)$gprofiler else organism
 
   make_dir(output_dir)
 
@@ -245,73 +233,6 @@ run_ora_analysis_pipeline <- function(subsets_list,
           } else {
             message(paste("      gprofiler (", corr_method, "): No significant terms"))
           }
-        }
-      }
-
-      # =====================================================================
-      # GENECODIS
-      # =====================================================================
-      if ("genecodis" %in% ora_method) {
-        message("    Running: genecodis")
-
-        tool_path <- make_dir(subset_path, "genecodis", clean_ont)
-        outfix <- paste0(clean_ont, "_", outfix_base, "_GeneCodis")
-
-        GO_df <- run_Gene_Codis(
-          gene_vector = genes,
-          top_n = top_n,
-          background = background,
-          organism = gc_organism,
-          ont = select_ontology,
-          min_genes = min_genes,
-          max_term_size = max_term_size
-        )
-
-        if (!is.null(GO_df) && nrow(GO_df) > 0) {
-
-
-          if (save_df)
-            write.csv(GO_df,
-                      file = file.path(tool_path, paste0("GO_df_genecodis_", outfix, ".csv")),
-                      row.names = FALSE)
-
-          safe_plot(
-            label = paste0("genecodis / ", select_ontology),
-            GO_df = GO_df, ont = select_ontology, save_dir = tool_path,
-            outfix = outfix, top_n = top_n, lolipop = TRUE, multi_cluster = FALSE,
-            term_size_legend = "percentage", custom_width = 18, ball_size_boost = 1,
-            color_low = "blue", color_high = "red", lolipop_linewidth = 2
-          )
-
-          if (simplify) {
-            message("      Simplifying: genecodis")
-            rrvgo_result <- simplify_with_rrvgo(
-              GO_df = GO_df, ont = select_ontology, organism = rrvgo_organism,
-              threshold = rrvgo_threshold, save_plots = TRUE,
-              output_dir = tool_path, outfix = outfix, verbose = TRUE,
-              show_cluster_label = show_cluster_label
-            )
-
-            rrvgo_simplified_df <- rrvgo_result$simplified_df
-            if (!is.null(rrvgo_simplified_df) && nrow(rrvgo_simplified_df) > 0) {
-              safe_plot(
-                label = paste0("genecodis rrvgo / ", select_ontology),
-                GO_df = rrvgo_simplified_df, ont = select_ontology, save_dir = tool_path,
-                outfix = paste0("rrvgo_", outfix), top_n = top_n, lolipop = TRUE,
-                multi_cluster = FALSE, term_size_legend = "percentage", custom_width = 18,
-                ball_size_boost = 1, color_low = "blue", color_high = "red", lolipop_linewidth = 2
-              )
-            }
-
-            rrvgo_full_df <- rrvgo_result$full_df
-            if (save_df && !is.null(rrvgo_full_df) && nrow(rrvgo_full_df) > 0) {
-              write.csv(rrvgo_full_df,
-                        file = file.path(tool_path, paste0("GO_df_genecodis_rrvgo_full_", outfix, ".csv")),
-                        row.names = FALSE)
-            }
-          }
-        } else {
-          message("      genecodis: No significant terms")
         }
       }
 

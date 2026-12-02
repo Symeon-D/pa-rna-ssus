@@ -3,7 +3,6 @@
 ora_missing <- reactive({
   need <- c("callr", "stringr", "httr")
   if ("gprofiler" %in% input$ora_method) need <- c(need, "gprofiler2", "openxlsx", "dplyr")
-  if ("genecodis" %in% input$ora_method) need <- c(need, "jsonlite")
   if ("clusterprofiler" %in% input$ora_method) need <- c(need, "clusterProfiler", input$ora_org)
   if (isTRUE(input$ora_simplify)) need <- c(need, "rrvgo", input$ora_org)
   if (isTRUE(input$ora_cp_simplify)) need <- c(need, "clusterProfiler")
@@ -16,6 +15,26 @@ output$ora_avail <- renderUI({
   div(class = "alert alert-warning",
       "Missing R packages for the selected options: ", strong(paste(miss, collapse = ", ")),
       ". Install them (CRAN / Bioconductor) or untick the related options.")
+})
+
+# ---- organism and gene-id type: follow the Data tab, the user can override them ----
+observeEvent(input$organism, {
+  o <- ORGANISMS[[input$organism]]; if (!is.null(o)) updateSelectInput(session, "ora_org", selected = o$orgdb)
+})
+ora_id_auto <- reactive(tryCatch(guess_id_type(rownames(final_expr())), error = function(e) "SYMBOL"))
+output$ora_idtype_ui <- renderUI({
+  selectInput("ora_idtype", sprintf("Gene id type (detected: %s)", ora_id_auto()),
+              c("auto" = "auto", "SYMBOL", "ENSEMBL", "ENTREZ"), selected = "auto")
+})
+ora_id_type <- reactive({ t <- input$ora_idtype %||% "auto"; if (identical(t, "auto")) ora_id_auto() else t })
+output$ora_bg_note <- renderUI({
+  if (!identical(input$ora_bg, "all")) return(helpText("Without a background the whole genome is used, which inflates enrichment of anything expressed in your tissue."))
+  helpText(sprintf("%d genes (those that passed the filter / were tested).", length(ora_bg_genes())))
+})
+# universe: the genes of the differential analysis when it has run, otherwise the genes of the current expression matrix
+ora_bg_genes <- reactive({
+  g <- if (!is.null(de_res())) rownames(de_res()$dt) else rownames(final_expr())
+  unique(strip_ids(g, ora_id_type()))
 })
 
 # ---- gene sets: DE subsets + the clusters of the current heatmap (c1, c2, ...) ----
@@ -48,7 +67,9 @@ observeEvent(input$run_ora, {
     return(showNotification("Choose at least one method and one ontology.", type = "error"))
   nn <- function(x) if (is.null(x) || is.na(x)) NULL else x
   out <- file.path(session_tmp, paste0("ORA_", format(Sys.time(), "%Y%m%d_%H%M%S")))
-  bg <- if (identical(input$ora_bg, "all")) rownames(final_expr()) else NULL
+  bg <- if (identical(input$ora_bg, "all")) ora_bg_genes() else NULL
+  idt <- ora_id_type()
+  s <- lapply(s, function(g) unique(strip_ids(g, idt)))
   run_names <- names(s)
   ok <- start_job("Enrichment analysis", "run_ora_analysis_pipeline",
     list(subsets_list = s, background = bg, top_n = nn(input$ora_top_n), output_dir = out,
@@ -57,7 +78,7 @@ observeEvent(input$run_ora, {
          correction_method = input$ora_corr %||% "gSCS", ontologies = input$ora_ont,
          ora_method = input$ora_method, simplify = isTRUE(input$ora_simplify),
          cp_simplify = isTRUE(input$ora_cp_simplify), cp_cutoff = input$ora_cp_cutoff %||% 0.7,
-         organism = input$ora_org, keyType = "SYMBOL",
+         organism = input$ora_org, keyType = id_keytype(idt),
          rrvgo_threshold = input$ora_rrvgo %||% 0.7, save_df = TRUE,
          show_cluster_label = TRUE,
          cp_correction_method = input$ora_cp_corr %||% "BH"),

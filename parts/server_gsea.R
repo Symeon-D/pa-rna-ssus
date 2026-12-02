@@ -21,19 +21,26 @@ observeEvent(input$run_gsea, {
   if (is.null(de_res())) return(showNotification("Run the differential analysis first.", type = "error"))
   if (length(gsea_missing()))
     return(showNotification(paste("Missing packages:", paste(gsea_missing(), collapse = ", ")), type = "error"))
-  if (is.null(de_res()$cfit))
-    return(showNotification("GSEA currently needs a limma result (limma-voom or limma-trend); ranking by edgeR / DESeq2 statistics comes with the enrichment step.", type = "warning", duration = 12))
   if (!length(input$gsea_contrasts) || !length(input$gsea_ont))
     return(showNotification("Choose at least one contrast and one ontology.", type = "error"))
   nn <- function(x) if (is.null(x) || is.na(x)) NULL else x
   nn_or <- function(x, default) if (is.null(x) || is.na(x)) default else x    # blank = no limit
-  # fgsea ranks by the moderated t: a treat fit has none, so the contrasts fit is re-moderated with eBayes
-  fit <- if (de_res()$test == "eBayes") de_res()$fit else
-    limma::eBayes(de_res()$cfit, trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust))
+  r <- de_res(); idt <- ora_id_type()
+  # fgsea ranks by the test statistic: limma -> moderated t (a treat fit has none, so the contrasts fit is re-moderated with eBayes);
+  # edgeR / DESeq2 -> the statistic stored in the result (signed sqrt(F) / Wald)
+  fit <- NULL
+  if (!is.null(r$cfit)) {
+    fe <- if (r$test == "eBayes") r$fit else
+      limma::eBayes(r$cfit, trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust))
+    rk <- lapply(setNames(input$gsea_contrasts, input$gsea_contrasts), function(cf) {
+      tt <- limma::topTable(fe, coef = cf, number = Inf, sort.by = "none"); setNames(tt$t, rownames(tt)) })
+  } else rk <- r$rank_stats[input$gsea_contrasts]
+  stats_list <- lapply(rk, function(v) { names(v) <- strip_ids(names(v), idt); v })
   out <- file.path(session_tmp, paste0("GSEA_", format(Sys.time(), "%Y%m%d_%H%M%S")))
   padj_run <- nn(input$gsea_padj)
   start_job("GSEA", "run_fgsea_app",
     list(fit = fit, orgdb = input$ora_org, onts = input$gsea_ont, coefs = input$gsea_contrasts,
+         stats_list = stats_list, id_type = id_keytype(idt),
          min_size = nn_or(input$gsea_min, 1), max_size = nn_or(input$gsea_max, 1e6), nperm = nn_or(input$gsea_nperm, 10000),
          padj_filter = nn(input$gsea_padj), seed = input$global_seed %||% 42, save_dir = out),
     on_done = function(res) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 6 - enrichment (unreleased, not yet run)
+- Organism list comes from the registry (`functions/organisms.R`) and follows the Data tab; rrvgo / gProfiler use the registry too.
+- Gene id type (SYMBOL / ENSEMBL / ENTREZ) is detected from the row names, can be overridden, and is passed to ORA and GSEA
+  (`keyType`, GO sets built in the same id type, Ensembl versions stripped).
+- Background defaults to the genes tested in the differential analysis (not the whole genome).
+- GSEA works for every engine: limma moderated t, edgeR signed sqrt(F), DESeq2 Wald (`stats_list` in `run_fgsea()`).
+- GeneCodis removed (`run_GeneCodis.R` deleted, method dropped from the UI and pipeline).
+
 ## Phase 5 - edgeR and DESeq2 engines (unreleased, not yet run)
 - Engine selector in the DE tab for count inputs: limma-voom, edgeR quasi-likelihood (glmQLFit / glmQLFTest, glmTreat, F-tests)
   and DESeq2 (Wald, optional ashr / normal shrinkage, treat = lfcThreshold). `run_de_engine()` in `functions/de_engines.R`

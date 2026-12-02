@@ -207,3 +207,22 @@ test_that("every DE engine returns the common result shape", {
   expect_error(run_de_engine("deseq2", log2(m + 1), des, cm, counts = m), "F-tests")
   expect_error(run_de_engine("edger", log2(m + 1), des, cm2), "raw counts")
 })
+
+test_that("organism / id helpers for enrichment", {
+  expect_equal(orgdb_info("org.Hs.eg.db")$gprofiler, "hsapiens")
+  expect_equal(orgdb_to_key("org.Ce.eg.db"), "worm"); expect_null(orgdb_info("org.Xx.eg.db"))
+  expect_equal(unname(orgdb_choices()["Mus musculus (mouse)"]), "org.Mm.eg.db")
+  expect_equal(id_keytype("ENTREZ"), "ENTREZID"); expect_equal(id_keytype("SYMBOL"), "SYMBOL")
+  expect_equal(strip_ids(c("ENSG1.5", "ENSG2"), "ENSEMBL"), c("ENSG1", "ENSG2"))
+  expect_equal(strip_ids("Gene.1", "SYMBOL"), "Gene.1")
+})
+
+test_that("run_fgsea accepts ready-made ranking statistics", {
+  skip_if_not_installed("fgsea")
+  set.seed(1); g <- paste0("G", 1:300); st <- setNames(rnorm(300), g)
+  pw <- list(up = g[1:20], other = g[101:130])
+  st[pw$up] <- st[pw$up] + 3
+  out <- run_fgsea(NULL, pw, min_size = 5, max_size = 100, nperm = 1000, stats_list = list(c1 = st))
+  expect_true("c1" %in% names(out))
+  r <- as.data.frame(out$c1); expect_true(r$NES[r$pathway == "up"] > 0)
+})
