@@ -407,13 +407,13 @@ counts_aligned <- reactive({
 })
 grp_vec <- reactive({ md <- sample_meta(); setNames(md$Group, rownames(md)) })
 qc_matrix <- reactive({
-  if (count_in_mode()) return(counts_to_logcpm(counts_aligned()))
+  if (count_mode()) return(counts_to_logcpm(counts_aligned()))
   if (identical(input$qc_stage, "filtered") && !is.null(filt_rv())) filt_rv() else raw_aligned()
 })
 pca_n <- reactive({ n <- input$pca_top_n; if (is.null(n)) 500 else if (is.na(n)) Inf else max(3, n) })
 # detection matrix for the Venn: a gene counts as detected where CPM >= threshold (count inputs), otherwise non-NA
 venn_matrix <- reactive({
-  if (!count_in_mode()) return(qc_matrix())
+  if (!count_mode()) return(qc_matrix())
   m <- counts_aligned(); cpm <- t(t(m) / pmax(colSums(m), 1)) * 1e6
   d <- ifelse(cpm >= (input$venn_cpm %||% 1), 1, NA_real_); dimnames(d) <- dimnames(m); d
 })
@@ -427,11 +427,11 @@ output$qc_opts_ui <- renderUI({
     h5("PCA"),
     numericInput("pca_top_n", "Top variable genes for PCA (blank = all)", 500, min = 3, step = 100),
     fluidRow(
-      column(6, if (!count_in_mode()) selectInput("pca_mv", "Missing values", c("ppca", "nipals", "pcana"))),
+      column(6, if (!count_mode()) selectInput("pca_mv", "Missing values", c("ppca", "nipals", "pcana"))),
       column(6, checkboxInput("pca_names", "Sample names", TRUE),
                 checkboxInput("pca_ellipse", "Ellipses", FALSE))),
     h5(paste0("Venn (detected ", feat_word(), ")")),
-    if (count_in_mode()) numericInput("venn_cpm", "Detected = CPM >= ", 1, min = 0, step = 0.5),
+    if (count_mode()) numericInput("venn_cpm", "Detected = CPM >= ", 1, min = 0, step = 0.5),
     uiOutput("venn_groups_ui"),
     uiOutput("venn_titles_ui"),
     numericInput("venn_thr", "Detected in >= % of samples", 70, 0, 100, 5),
@@ -507,7 +507,7 @@ output$qc_grid_ui <- renderUI({
   dl <- function(id) downloadButton(id, "PNG", class = "btn-xs")
   cell <- function(title, ui, id) div(class = "qc-cell", h5(title), ui, dl(id))
   cq <- function(title, id) cell(title, plotOutput(paste0("cq_", id), height = "300px"), paste0("dl_cq_", id))
-  if (count_in_mode()) return(tagList(
+  if (count_mode()) return(tagList(
     fluidRow(column(6, cq("Library size", "lib")), column(6, cq("Genes detected per sample", "det"))),
     fluidRow(column(6, cq("Count distribution (log2 CPM)", "dens")),
              column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca"))),
@@ -601,7 +601,7 @@ output$out_msg <- renderUI({
 observeEvent(input$out_run, {
   req(data_ready())
   withProgress(message = "Detecting outliers...", value = 0.5, {
-    r <- tryCatch(if (count_in_mode()) pca_outliers(counts_aligned(), pca_n(), input$out_k %||% 3, "counts")
+    r <- tryCatch(if (count_mode()) pca_outliers(counts_aligned(), pca_n(), input$out_k %||% 3, "counts")
                   else pca_outliers(qc_matrix(), pca_n(), input$out_k %||% 3, "log"), error = function(e) e)
   })
   if (inherits(r, "error")) return(showNotification(paste("Outlier detection:", conditionMessage(r)), type = "error", duration = NULL))
