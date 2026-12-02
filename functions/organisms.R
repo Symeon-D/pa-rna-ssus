@@ -1,0 +1,52 @@
+# ==========================================================
+# Organism registry + gene-ID helpers (Phase 1)
+# One place that knows every supported species; later phases (ORA / GSEA / rrvgo) will read from it too.
+# ==========================================================
+ORGANISMS <- list(
+  human = list(label = "Homo sapiens (human)",     orgdb = "org.Hs.eg.db", gprofiler = "hsapiens",     kegg = "hsa", taxid = 9606),
+  mouse = list(label = "Mus musculus (mouse)",     orgdb = "org.Mm.eg.db", gprofiler = "mmusculus",    kegg = "mmu", taxid = 10090),
+  rat   = list(label = "Rattus norvegicus (rat)",  orgdb = "org.Rn.eg.db", gprofiler = "rnorvegicus",  kegg = "rno", taxid = 10116),
+  worm  = list(label = "Caenorhabditis elegans",   orgdb = "org.Ce.eg.db", gprofiler = "celegans",     kegg = "cel", taxid = 6239)
+)
+
+organism_choices <- function() setNames(names(ORGANISMS), vapply(ORGANISMS, function(o) o$label, character(1)))
+
+# loads the OrgDb of an organism only when it is needed (keeps start-up and memory small)
+get_orgdb <- function(organism) {
+  o <- ORGANISMS[[organism]]
+  if (is.null(o)) stop("Unknown organism: ", organism)
+  if (!requireNamespace(o$orgdb, quietly = TRUE)) stop("The annotation package '", o$orgdb, "' is not installed.")
+  getExportedValue(o$orgdb, o$orgdb)
+}
+
+# "ENSEMBL" (genes, with or without version), "ENTREZ" (integers) or "SYMBOL" (everything else)
+guess_id_type <- function(ids) {
+  ids <- as.character(ids); ids <- ids[!is.na(ids) & nzchar(ids)]
+  if (!length(ids)) return("SYMBOL")
+  ids <- sub("\\.[0-9]+$", "", utils::head(ids, 500))
+  if (mean(grepl("^(ENS[A-Z]*G[0-9]{6,}|WBGene[0-9]+)$", ids)) > 0.8) return("ENSEMBL")
+  if (mean(grepl("^[0-9]+$", ids)) > 0.8) return("ENTREZ")
+  "SYMBOL"
+}
+
+# maps ENSEMBL / ENTREZ ids to gene symbols; ids without a symbol keep their original id
+id_to_symbol <- function(ids, organism, from = guess_id_type(ids)) {
+  ids <- as.character(ids)
+  if (identical(from, "SYMBOL")) return(ids)
+  key <- if (identical(from, "ENSEMBL")) sub("\\.[0-9]+$", "", ids) else ids
+  kt  <- if (identical(from, "ENSEMBL")) "ENSEMBL" else "ENTREZID"
+  db <- get_orgdb(organism)
+  map <- tryCatch(suppressMessages(AnnotationDbi::select(db, keys = unique(key), keytype = kt, columns = "SYMBOL")),
+                  error = function(e) NULL)
+  if (is.null(map) || !nrow(map)) return(ids)
+  map <- map[!is.na(map$SYMBOL) & nzchar(map$SYMBOL) & !duplicated(map[[kt]]), , drop = FALSE]
+  sym <- map$SYMBOL[match(key, map[[kt]])]
+  ifelse(is.na(sym), ids, sym)
+}
+
+# sums the rows that share an id (counts of duplicated symbols are added up)
+aggregate_counts <- function(counts, ids) {
+  ids <- as.character(ids)
+  if (!anyDuplicated(ids)) { rownames(counts) <- ids; return(counts) }
+  rowsum(counts, group = ids, reorder = FALSE)
+}

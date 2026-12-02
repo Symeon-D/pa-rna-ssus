@@ -1,0 +1,18 @@
+# Changelog
+
+## Phase 1 - counts ingestion (unreleased, not yet run)
+- Data tab: *Input type* selector - count table, featureCounts, STAR ReadsPerGene files, Salmon (zip of the sample
+  folders, or a local folder when running locally), pre-normalised table, and the legacy proteomics table.
+- Organism registry (human, mouse, rat, C. elegans) and optional Ensembl/Entrez -> symbol conversion (`functions/organisms.R`).
+- Salmon reader (`functions/read_salmon.R`): finds every `quant.sf`, tximport to genes (uploaded tx2gene, `quant.genes.sf`, or OrgDb),
+  and reads the optional QC files (mapping rate, library type, fragment lengths, versions/index hash, options, log warnings).
+  A draft sample sheet is created from them.
+- Count QC plots (library size, detected genes, count density, sample correlation, mean-variance, Salmon mapping/fragment length).
+- PCA uses the 500 most variable genes by default (editable: *Top variable genes for PCA*).
+- Outlier detection (VST -> PCA -> robust Mahalanobis, `functions/pca_outliers.R`) replaces the pmartR rMd filter; pmartR removed.
+- Heatmap auto-fit state is reset when new data is loaded (Phase 0).
+- Downstream tabs still run on log2 CPM of the counts; filtering/normalization/imputation tabs are unchanged (Phase 2).
+- Tests: `tests/testthat/test-phase1.R`.
+
+## Phase 0
+Copy of Pro-teus at commit `bbf1820` with new branding.

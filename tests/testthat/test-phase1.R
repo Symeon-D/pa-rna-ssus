@@ -1,0 +1,121 @@
+# Run from the project root:  testthat::test_dir("tests/testthat")
+# Fixtures are generated in a temp folder, nothing is committed. Not yet run by the author (no R available when written).
+suppressPackageStartupMessages({ library(testthat); library(ggplot2) })
+proj_root <- tryCatch(
+  normalizePath(testthat::test_path("..", ".."), mustWork = TRUE),
+  error = function(e) normalizePath(".", mustWork = TRUE)
+)
+src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R")) src(f)
+
+make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
+  set.seed(1)
+  tx <- sprintf("ENSMUST%011d.1", seq_len(n_tx))
+  for (i in seq_len(n_samples)) {
+    d <- file.path(root, paste0("S", i)); dir.create(d, recursive = TRUE)
+    q <- data.frame(Name = tx, Length = 1000, EffectiveLength = 800, TPM = runif(n_tx, 0, 100), NumReads = rpois(n_tx, 50))
+    write.table(q, file.path(d, "quant.sf"), sep = "\t", quote = FALSE, row.names = FALSE)
+    if (with_aux) {
+      dir.create(file.path(d, "aux_info"))
+      writeLines(jsonlite::toJSON(list(num_processed = 1000, num_mapped = 900 - 100 * i, percent_mapped = 90 - 10 * i,
+                                       library_types = "IU", salmon_version = "1.10.0", index_seq_hash = "abcdef123456",
+                                       num_bootstraps = 0), auto_unbox = TRUE), file.path(d, "aux_info", "meta_info.json"))
+    }
+  }
+  tx
+}
+
+test_that("guess_id_type recognises Ensembl, Entrez and symbols", {
+  expect_equal(guess_id_type(c("ENSMUSG00000000001.5", "ENSMUSG00000000003")), "ENSEMBL")
+  expect_equal(guess_id_type(c("1", "22", "333")), "ENTREZ")
+  expect_equal(guess_id_type(c("Actb", "Gapdh", "Tp53")), "SYMBOL")
+})
+
+test_that("aggregate_counts adds up duplicated ids and keeps order", {
+  m <- matrix(1:6, 3, 2, dimnames = list(c("a", "b", "c"), c("s1", "s2")))
+  r <- aggregate_counts(m, c("x", "y", "x"))
+  expect_equal(rownames(r), c("x", "y")); expect_equal(unname(r["x", ]), c(1 + 3, 4 + 6))
+})
+
+test_that("table_to_counts keeps zeros and drops annotation columns", {
+  d <- data.frame(gene = c("a", "b", "c"), name = c("A", "B", "C"), s1 = c(0, 5, 10), s2 = c(1, 0, 3), stringsAsFactors = FALSE)
+  r <- table_to_counts(d, 1L)
+  expect_equal(colnames(r$counts), c("s1", "s2")); expect_equal(r$annot_cols, "name"); expect_equal(r$counts["a", "s1"], 0)
+})
+
+test_that("counts_to_logcpm is finite for zeros and scales with depth", {
+  m <- matrix(c(0, 10, 100, 0, 20, 200), 3, 2)
+  l <- counts_to_logcpm(m)
+  expect_true(all(is.finite(l))); expect_equal(dim(l), dim(m))
+})
+
+test_that("check_counts flags non-integer and negative input", {
+  expect_length(check_counts(matrix(c(1, 2, 3, 4), 2)), 0)
+  expect_true(length(check_counts(matrix(c(1.5, 2.2, 3.7, 4.1), 2))) > 0)
+  expect_true(length(check_counts(matrix(c(-1, 2, 3, 4), 2))) > 0)
+})
+
+test_that("featureCounts reader drops annotation columns and .bam suffix", {
+  f <- tempfile(fileext = ".txt")
+  writeLines(c("# Program:featureCounts v2", "Geneid\tChr\tStart\tEnd\tStrand\tLength\t/x/a.bam\t/x/b.bam",
+               "g1\t1\t1\t10\t+\t10\t5\t6", "g2\t1\t1\t10\t+\t10\t0\t7"), f)
+  r <- read_featurecounts(f)
+  expect_equal(colnames(r$counts), c("a", "b")); expect_equal(r$counts["g2", "a"], 0)
+})
+
+test_that("STAR reader picks the unstranded column and drops N_ rows", {
+  mk <- function(v) { f <- tempfile(); writeLines(c("N_unmapped\t1\t1\t1", "N_multimapping\t1\t1\t1",
+                       sprintf("g%d\t%d\t%d\t%d", 1:3, v, v %/% 2, v %/% 2)), f); f }
+  r <- read_star_counts(c(mk(c(10, 20, 30)), mk(c(11, 21, 31))), c("A_ReadsPerGene.out.tab", "B_ReadsPerGene.out.tab"), "auto")
+  expect_equal(colnames(r$counts), c("A", "B")); expect_equal(nrow(r$counts), 3); expect_equal(r$counts["g1", "A"], 10)
+})
+
+test_that("read_salmon_qc reads meta_info.json and warns on low mapping", {
+  root <- tempfile(); make_salmon_fixture(root, n_samples = 5)
+  qc <- read_salmon_qc(find_salmon_files(root))
+  expect_equal(qc$MappingRate[1], 80); expect_equal(qc$LibraryType[1], "IU")
+  expect_true(any(grepl("below 50", salmon_qc_warnings(qc))))
+})
+
+test_that("read_salmon_qc reads meta_info.json and warns on low mapping", {
+  root <- tempfile(); make_salmon_fixture(root, n_samples = 5)
+  qc <- read_salmon_qc(find_salmon_files(root))
+  expect_equal(qc$MappingRate[1], 80); expect_equal(qc$LibraryType[1], "IU")
+  expect_true(any(grepl("below 50", salmon_qc_warnings(qc))))
+})
+
+test_that("read_salmon_dir works with a user tx2gene table (needs tximport)", {
+  skip_if_not_installed("tximport")
+  root <- tempfile(); tx <- make_salmon_fixture(root)
+  t2g <- data.frame(tx = sub("\\.[0-9]+$", "", tx), gene = rep(paste0("ENSMUSG", 1:10), each = 2))
+  r <- read_salmon_dir(root, "mouse", tx2gene = t2g)
+  expect_equal(dim(r$counts), c(10, 3)); expect_equal(colnames(r$counts), c("S1", "S2", "S3"))
+  expect_true(all(c("Sample", "Condition", "MappingRate") %in% names(r$meta)))
+})
+
+test_that("unzip_salmon refuses zips without quant.sf", {
+  skip_if(Sys.which("zip") == "")
+  d <- tempfile(); dir.create(d); writeLines("x", file.path(d, "a.txt"))
+  z <- tempfile(fileext = ".zip"); owd <- setwd(d); on.exit(setwd(owd)); utils::zip(z, "a.txt", flags = "-q")
+  expect_error(unzip_salmon(z, tempfile()), "quant.sf")
+})
+
+test_that("pca_outliers flags an obvious outlier sample", {
+  skip_if_not_installed("rrcov")
+  set.seed(2)
+  m <- matrix(rnorm(1000 * 12, 8, 1), 1000, 12, dimnames = list(NULL, paste0("s", 1:12)))
+  m[1:100, 12] <- m[1:100, 12] + 6
+  r <- pca_outliers(m, top_n = 500, k = 3, input = "log")
+  expect_true("s12" %in% pca_outliers_flag(r, 0.025))
+  expect_error(pca_outliers(m[, 1:4], input = "log"), "6 samples")
+  expect_s3_class(pca_outliers_plot(r, 0.025), "ggplot")
+})
+
+test_that("demo counts and count QC plots build", {
+  d <- make_demo_counts()
+  expect_equal(ncol(d$counts), nrow(d$meta)); expect_true(all(d$counts >= 0))
+  g <- setNames(paste(d$meta$Genotype, d$meta$Condition), d$meta$Sample)
+  for (p in list(qc_lib_size(d$counts, g), qc_detected_genes(d$counts, g), qc_count_density(d$counts, g),
+                 qc_sample_cor(counts_to_logcpm(d$counts), g), qc_mean_var(d$counts)))
+    expect_s3_class(p, "ggplot")
+})

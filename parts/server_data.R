@@ -1,0 +1,743 @@
+# ======================= 1. DATA & QC =======================
+COUNT_MODES <- c("counts", "featurecounts", "star", "salmon_zip", "salmon_dir")
+in_mode <- reactive(input$input_mode %||% "counts")
+count_mode <- reactive(in_mode() %in% COUNT_MODES)          # raw counts available (QC on counts, DE on counts later)
+feat_word <- reactive(if (in_mode() == "protein") "proteins" else "genes")
+
+demo_on <- reactiveVal(FALSE)
+demo_cache <- reactive(if (in_mode() == "protein") make_demo_data() else make_demo_counts())
+observeEvent(input$load_demo, demo_on(TRUE))
+observeEvent(input$expr_file, demo_on(FALSE), ignoreInit = TRUE)
+observeEvent(input$star_files, demo_on(FALSE), ignoreInit = TRUE)
+observeEvent(input$salmon_zip, demo_on(FALSE), ignoreInit = TRUE)
+observeEvent(input$meta_file, demo_on(FALSE), ignoreInit = TRUE)
+observeEvent(input$input_mode, demo_on(FALSE), ignoreInit = TRUE)
+
+det_fmt <- reactiveVal("")
+id_label <- reactiveVal("Names")          # name of the gene / protein column in the user's file
+# tables / downloads show the real column name instead of a generic one
+as_names <- function(df) { if ("Protein" %in% names(df)) names(df)[names(df) == "Protein"] <- id_label(); df }
+
+# gene-name column: auto-detected from the file, with a selector as fallback / override
+expr_info <- reactive({
+  req(input$expr_file)
+  tryCatch(inspect_expression_file(input$expr_file$datapath, input$expr_file$name),
+           error = function(e) read_fail("expression file", conditionMessage(e)))
+})
+# table with one row per gene (count table / pre-normalised table): read once, shared by the id-column selector and the readers
+count_df <- reactive({
+  req(input$expr_file)
+  tryCatch(read_table_any(input$expr_file$datapath, input$expr_file$name),
+           error = function(e) read_fail("table", conditionMessage(e)))
+})
+
+output$input_ui <- renderUI({
+  switch(in_mode(),
+    counts = , norm = , protein = , featurecounts = fileInput("expr_file", switch(in_mode(),
+        counts = "Raw count table (genes x samples)", featurecounts = "featureCounts output file",
+        norm = "Pre-normalised table", protein = "Expression file"), width = "100%",
+        accept = c(".csv", ".tsv", ".txt", ".xlsx", ".xls")),
+    star = tagList(
+      fileInput("star_files", "STAR ReadsPerGene.out.tab files (one per sample)", multiple = TRUE, width = "100%"),
+      selectInput("star_strand", "Strandedness", c("auto-detect" = "auto", "unstranded" = "unstranded",
+                                                    "forward (column 3)" = "forward", "reverse (column 4)" = "reverse"))),
+    salmon_zip = tagList(
+      fileInput("salmon_zip", "Zip of the Salmon output folder (one sub-folder per sample, each with quant.sf)",
+                accept = ".zip", width = "100%"),
+      helpText("Tip: leave out aux_info/bootstrap when zipping to keep the file small."),
+      salmon_opts_ui()),
+    salmon_dir = tagList(
+      textInput("salmon_path", "Folder with the sample sub-folders", "", width = "100%"),
+      salmon_opts_ui()))
+})
+salmon_opts_ui <- function() tagList(
+  radioButtons("salmon_level", "Summarise to", c("Genes" = "gene", "Transcripts" = "transcript"), inline = TRUE),
+  fileInput("tx2gene_file", "Transcript-to-gene table (optional: 2 columns)", width = "100%"),
+  actionButton("salmon_go", "(Re)read Salmon files", class = "btn-primary btn-sm"))
+
+output$log2_ui <- renderUI({
+  switch(in_mode(),
+    protein = checkboxInput("log2", "log2 transform (only for raw, non-log intensities)", FALSE),
+    norm = checkboxInput("log2", "log2(x + 1) transform (tick for CPM / TPM that are not on a log scale)", FALSE),
+    tagList(
+      checkboxInput("to_symbol", "Convert Ensembl / Entrez ids to gene symbols", FALSE),
+      helpText("Counts of ids that map to the same symbol are added up.")))
+})
+
+output$filter_ui <- renderUI({
+  if (in_mode() != "protein")
+    return(helpText("Low-count filtering and normalization come in the next step of the workflow (not implemented yet)."))
+  tagList(h4("Filter by group missingness"),
+    div(style = "display:flex; align-items:flex-end; gap:8px;",
+        numericInput("miss_thr", "Min % valid", 70, min = 0, max = 100, step = 5, width = "90px"),
+        div(style = "margin-bottom:15px;",
+            actionButton("run_filter", "Filter data", class = "btn-primary btn-sm"),
+            actionButton("reset_filter", "Reset", class = "btn-sm"))),
+    textOutput("filter_msg"))
+})
+
+output$gene_col_ui <- renderUI({
+  if (demo_on()) return(NULL)
+  if (in_mode() %in% c("counts", "norm")) {
+    req(input$expr_file); d <- count_df(); cn <- names(d)
+    chr <- which(!vapply(d, is.numeric, logical(1)))
+    return(selectInput("gene_col", "Column holding gene ids",
+                       setNames(seq_along(cn), ifelse(nzchar(cn), cn, "(unnamed first column)")),
+                       selected = if (length(chr)) chr[1] else 1))
+  }
+  if (in_mode() != "protein") return(NULL)
+  req(input$expr_file); info <- expr_info()
+  nm <- info$cols[info$candidates]
+  ch <- setNames(as.character(info$candidates), ifelse(nzchar(nm), nm, "(unnamed first column)"))
+  tagList(
+    selectInput("gene_col", "Column holding gene names", choices = c("- select -" = "", ch),
+                selected = if (is.na(info$auto)) "" else as.character(info$auto)),
+    if (is.na(info$auto))
+      div(class = "alert alert-warning", style = "padding:6px; font-size:12px;",
+          "The gene-name column could not be identified automatically. Please indicate which column holds the gene names."))
+})
+read_fail <- function(what, msg) {
+  showNotification(paste0("Could not read the ", what, ": ", msg), type = "error", duration = NULL)
+  req(FALSE)       # stop quietly - the app stays responsive
+}
+
+expr_base_protein <- reactive({
+  if (demo_on()) {
+    det_fmt("demo data"); id_label("Genes")
+    m <- demo_cache()$expr
+    if (isTRUE(input$log2)) m <- safe_log2(m)
+    return(m)
+  }
+  req(input$expr_file)
+  gc <- input$gene_col; req(!is.null(gc))
+  if (!nzchar(gc)) {
+    showNotification("Please indicate which column holds the gene names ('Column holding gene names').", type = "warning")
+    req(FALSE)
+  }
+  r <- tryCatch(read_expression_file(input$expr_file$datapath, input$expr_file$name, id_col = as.integer(gc)),
+                error = function(e) e)
+  if (inherits(r, "error")) { det_fmt("")
+    read_fail("expression file", paste0(conditionMessage(r),
+      " Expected a protein matrix, MaxQuant proteinGroups.txt, DIA-NN pg_matrix or a Perseus export.")) }
+  m <- r$m
+  if (nrow(m) < 2 || ncol(m) < 2 || all(is.na(m))) { det_fmt("")
+    read_fail("expression file", "it contains fewer than 2 proteins/samples or no numeric values.") }
+  det_fmt(format_label(r$format))
+  id_label(if (!is.null(r$id_name) && nzchar(r$id_name)) r$id_name else "Names")
+  if (!r$log2_applied && isTRUE(input$log2)) m <- safe_log2(m)
+  m
+})
+
+# ---------------- Salmon (zip or local folder) ----------------
+salmon_res <- reactiveVal(NULL)
+salmon_root <- reactiveVal(NULL)
+session$onSessionEnded(function() { r <- isolate(salmon_root()); if (!is.null(r) && grepl("^salmon_", basename(r))) unlink(r, recursive = TRUE) })
+
+salmon_read <- function(dir) {
+  t2g <- NULL
+  if (!is.null(input$tx2gene_file)) t2g <- tryCatch(read_tx2gene(input$tx2gene_file$datapath, input$tx2gene_file$name), error = function(e) e)
+  if (inherits(t2g, "error")) return(showNotification(paste("tx2gene table:", conditionMessage(t2g)), type = "error", duration = NULL))
+  withProgress(message = "Reading Salmon files...", value = 0.5, {
+    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene"),
+                  error = function(e) e)
+  })
+  if (inherits(r, "error")) { salmon_res(NULL); return(showNotification(paste("Salmon:", conditionMessage(r)), type = "error", duration = NULL)) }
+  salmon_res(r)
+  showNotification(r$note, type = "message")
+}
+observeEvent(input$salmon_zip, {
+  old <- salmon_root(); if (!is.null(old) && grepl("^salmon_", basename(old))) unlink(old, recursive = TRUE)
+  td <- tempfile("salmon_")
+  ok <- tryCatch({ unzip_salmon(input$salmon_zip$datapath, td); TRUE }, error = function(e) {
+    showNotification(paste("Zip file:", conditionMessage(e)), type = "error", duration = NULL); FALSE })
+  if (!ok) { salmon_res(NULL); salmon_root(NULL); return() }
+  salmon_root(td); salmon_read(td)
+})
+observeEvent(input$salmon_go, {
+  if (in_mode() == "salmon_dir") {
+    pth <- trimws(input$salmon_path %||% "")
+    if (!nzchar(pth) || !dir.exists(pth)) return(showNotification("Please enter an existing folder.", type = "warning"))
+    salmon_root(pth); salmon_read(pth)
+  } else if (!is.null(salmon_root())) salmon_read(salmon_root())
+  else showNotification("Upload the zip file first.", type = "warning")
+})
+observeEvent(input$input_mode, { salmon_res(NULL) }, ignoreInit = TRUE)
+
+# ---------------- counts (raw, genes x samples) ----------------
+counts_base <- reactive({
+  md <- in_mode()
+  if (!(md %in% COUNT_MODES)) return(NULL)
+  if (demo_on()) { det_fmt("demo data (simulated counts)"); id_label("Gene"); return(demo_cache()$counts) }
+  # inputs are checked OUTSIDE tryCatch: req() signals a (silent) error that must not be caught as a read failure
+  switch(md,
+    counts = { req(input$expr_file); req(input$gene_col); req(nzchar(input$gene_col)) },
+    featurecounts = req(input$expr_file),
+    star = { req(input$star_files); req(input$star_strand) },
+    req(salmon_res()))
+  r <- tryCatch(switch(md,
+    counts = { d <- count_df(); gc <- as.integer(input$gene_col)
+               x <- table_to_counts(d, gc)
+               list(counts = x$counts, id_name = names(d)[gc], note = "Count table",
+                    extra = if (length(x$annot_cols)) paste("Annotation columns ignored:", paste(x$annot_cols, collapse = ", ")))},
+    featurecounts = read_featurecounts(input$expr_file$datapath, input$expr_file$name),
+    star = read_star_counts(input$star_files$datapath, input$star_files$name, input$star_strand),
+    salmon_res()), error = function(e) e)
+  if (inherits(r, "error")) { det_fmt(""); read_fail("count data", conditionMessage(r)) }
+  m <- r$counts
+  if (nrow(m) < 2 || ncol(m) < 2) { det_fmt(""); read_fail("count data", "it contains fewer than 2 genes or samples.") }
+  det_fmt(paste(c(r$note, r$extra), collapse = " | "))
+  id_label(if (!is.null(r$id_name) && nzchar(r$id_name)) r$id_name else "Gene")
+  w <- check_counts(m)
+  if (length(w)) showNotification(paste(w, collapse = " "), type = "warning", duration = 15)
+  if (isTRUE(input$to_symbol)) {
+    sym <- tryCatch(id_to_symbol(rownames(m), input$organism), error = function(e) {
+      showNotification(paste("Gene symbols:", conditionMessage(e)), type = "warning"); rownames(m) })
+    m <- aggregate_counts(m, sym)
+  }
+  m
+})
+
+# the matrix every downstream tab sees: log2-CPM of the counts (until the filtering / normalization step exists)
+expr_base <- reactive({
+  md <- in_mode()
+  if (md == "protein") return(expr_base_protein())
+  if (md == "norm") {
+    if (demo_on()) { det_fmt("demo data (simulated, log2 CPM)"); id_label("Gene"); return(counts_to_logcpm(demo_cache()$counts)) }
+    req(input$expr_file); req(input$gene_col); req(nzchar(input$gene_col))
+    d <- count_df()
+    x <- tryCatch(table_to_counts(d, as.integer(input$gene_col)), error = function(e) e)
+    if (inherits(x, "error")) read_fail("table", conditionMessage(x))
+    det_fmt("pre-normalised table"); id_label(names(d)[as.integer(input$gene_col)])
+    m <- x$counts
+    if (isTRUE(input$log2)) m <- log2(m + 1)
+    return(m)
+  }
+  counts_to_logcpm(counts_base())
+})
+
+meta_base <- reactive({
+  if (demo_on()) return(demo_cache()$meta)
+  if (is.null(input$meta_file) && in_mode() %in% c("salmon_zip", "salmon_dir") && !is.null(salmon_res())) return(salmon_res()$meta)
+  req(input$meta_file)
+  d <- tryCatch(read_table_any(input$meta_file$datapath, input$meta_file$name), error = function(e) e)
+  if (inherits(d, "error")) read_fail("sample info file", conditionMessage(d))
+  if (ncol(d) < 2 || nrow(d) < 2) read_fail("sample info file", "it needs a sample-name column and at least one variable column.")
+  d
+})
+
+output$sample_col_ui <- renderUI({
+  req(meta_raw())
+  cn <- colnames(meta_raw())
+  keep <- isolate(input$sample_col)
+  selectInput("sample_col", "Column holding sample names", cn,
+              selected = if (!is.null(keep) && keep %in% cn) keep else if ("Sample" %in% cn) "Sample" else cn[1])
+})
+
+other_cols <- reactive({
+  req(meta_raw(), input$sample_col)
+  setdiff(colnames(meta_raw()), input$sample_col)
+})
+
+output$group_vars_ui <- renderUI({
+  req(other_cols())
+  oc <- other_cols()
+  sel <- if (demo_on()) intersect(c("Genotype", "Condition"), oc) else oc[1]
+  keep <- isolate(input$group_vars); if (length(keep) && all(keep %in% oc)) sel <- keep
+  selectizeInput("group_vars", "Variable(s) defining the group (one or more)",
+                 choices = oc, multiple = TRUE, selected = sel,
+                 options = list(plugins = list("remove_button")))
+})
+
+sample_meta <- reactive({
+  req(meta_raw(), input$sample_col, input$group_vars)
+  md <- meta_raw()
+  req(input$sample_col %in% colnames(md))
+  gvs <- intersect(input$group_vars, colnames(md))      # a selection left over from the previous file is ignored
+  req(length(gvs) > 0)
+  md$Sample <- as.character(md[[input$sample_col]])
+  gv <- md[, gvs, drop = FALSE]
+  md$Group <- do.call(paste, c(lapply(gv, as.character), sep = " "))   # single space
+  md <- md[!duplicated(md$Sample), ]
+  rownames(md) <- md$Sample
+  md
+})
+
+# samples removed from the analysis (Sample info tab, or the rMd outlier tab). Removing them here, where the
+# expression columns are matched to the sample info, makes EVERY tab ignore them.
+excluded <- reactiveVal(character(0))
+all_matched <- reactive({
+  req(expr_raw(), sample_meta())
+  intersect(colnames(expr_raw()), rownames(sample_meta()))
+})
+common <- reactive({
+  cs <- setdiff(all_matched(), excluded())
+  validate(need(length(cs) > 1, if (length(all_matched()) > 1 && length(excluded()))
+                  "Fewer than two samples are left: restore some samples in the 'Sample info' tab."
+                else "No overlap between expression column names and sample names."))
+  cs
+})
+
+output$excl_pick_ui <- renderUI({
+  am <- all_matched(); ex <- excluded()
+  selectizeInput("excl_pick", NULL, multiple = TRUE, width = "100%",
+                 choices = setNames(am, ifelse(am %in% ex, paste0(am, "  (removed)"), am)),
+                 options = list(placeholder = "choose samples...", plugins = list("remove_button")))
+})
+observeEvent(input$excl_add, {
+  pk <- input$excl_pick; req(length(pk))
+  excluded(union(excluded(), pk))
+})
+observeEvent(input$excl_restore, {
+  pk <- input$excl_pick; req(length(pk))
+  excluded(setdiff(excluded(), pk))
+})
+observeEvent(input$excl_restore_all, excluded(character(0)))
+output$excl_status <- renderUI({
+  ex <- excluded()
+  am <- tryCatch(all_matched(), error = function(e) character(0)); req(length(am) > 0)
+  md <- sample_meta()
+  cnt_all <- table(md[am, "Group"]); cnt <- table(factor(md[setdiff(am, ex), "Group"], levels = names(cnt_all)))
+  small <- names(cnt)[cnt < 2]
+  tagList(
+    if (length(ex)) tags$p(tags$b(sprintf("Removed from the analysis (%d): ", length(ex))), paste(ex, collapse = ", "))
+    else tags$p(style = "color:#777;", "No sample is removed."),
+    if (length(small))
+      div(class = "alert alert-warning", style = "padding:6px; font-size:12px;",
+          "Group(s) with fewer than 2 samples: ", paste0(small, " (", cnt[small], ")", collapse = ", "),
+          ". Statistics that need replicates (limma contrasts, rMd, ...) cannot use them."))
+})
+
+output$data_status <- renderUI({
+  req(expr_raw(), sample_meta())
+  m <- expr_raw()
+  tagList(
+    if (nzchar(det_fmt())) tags$p(tags$b("Detected format: "), det_fmt()),
+    tags$p(sprintf("%d %s x %d columns | %d samples matched with sample info | %d groups%s",
+                   nrow(m), feat_word(), ncol(m), length(common()),
+                   length(unique(sample_meta()[common(), "Group"])),
+                   if (in_mode() == "protein") sprintf(" | %.1f%% missing values.", 100 * mean(is.na(m))) else ".")),
+    if (in_mode() != "protein") helpText("The table shows log2 CPM values computed from the counts (raw counts are used for the QC plots)."),
+    lapply(salmon_res()$warnings, function(w) div(class = "alert alert-warning", style = "padding:6px; font-size:12px;", w)),
+    if (length(setdiff(colnames(m), rownames(sample_meta()))))
+      tags$p(style = "color:#a94442;", "Not in sample info: ",
+             paste(head(setdiff(colnames(m), rownames(sample_meta())), 6), collapse = ", ")))
+})
+
+# ---------------- group colours (set here, used by QC and heatmap) ----------------
+group_levels_all <- reactive(unique(sample_meta()[common(), "Group"]))
+
+output$group_colors_ui <- renderUI({
+  lv <- group_levels_all(); d <- auto_colors(lv)
+  tagList(h4("Group colours"),
+          div(style = "display:flex; flex-wrap:wrap; gap:8px;",
+              lapply(seq_along(lv), function(i)
+                div(style = "width:48%;", colourInput(paste0("gcol_", i), lv[i], d[[i]])))))
+})
+group_colors_all <- reactive({
+  lv <- group_levels_all(); d <- auto_colors(lv)
+  setNames(vapply(seq_along(lv), function(i) input[[paste0("gcol_", i)]] %||% d[[i]], character(1)), lv)
+})
+
+# ---------------- pipeline state ----------------
+raw_aligned <- reactive(expr_raw()[, common(), drop = FALSE])
+filt_rv <- reactiveVal(NULL); norm_rv <- reactiveVal(NULL); imp_rv <- reactiveVal(NULL)
+norm_label <- reactiveVal(NULL); imp_label <- reactiveVal(NULL); filter_msg <- reactiveVal("")
+norm_skip_msg <- reactiveVal(character(0))       # "Normalization skipped: ..." shown in the status bar
+
+observeEvent(raw_aligned(), {
+  filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_skip_msg(character(0))
+  norm_label(NULL); imp_label(NULL); filter_msg("")
+})
+
+norm_input <- reactive(filt_rv() %||% raw_aligned())
+imp_input  <- reactive(norm_rv() %||% norm_input())
+final_expr <- reactive(imp_rv() %||% norm_rv() %||% filt_rv() %||% raw_aligned())
+
+status_ui <- renderUI({
+  req(raw_aligned())
+  dimtxt <- function(m) sprintf("%d x %d", nrow(m), ncol(m))
+  sv_now <- tryCatch(sva_sv_df(), error = function(e) NULL)
+  badge <- function(txt, on) tags$span(class = paste("label", if (on) "label-success" else "label-default"),
+                                       style = "margin-right:4px; font-size:12px;", txt)
+  tags$div(style = "margin-bottom:10px;",
+    badge(paste("Raw", dimtxt(raw_aligned())), TRUE), "\u2192",
+    badge(if (is.null(filt_rv())) "Filter: not applied" else paste("Filtered", dimtxt(filt_rv())), !is.null(filt_rv())), "\u2192",
+    badge(if (is.null(norm_rv())) "Normalization: not applied" else paste("Normalized:", norm_label()), !is.null(norm_rv())), "\u2192",
+    badge(if (is.null(imp_rv())) "Imputation: not applied" else paste("Imputed:", imp_label()), !is.null(imp_rv())), "\u2192",
+    badge(if (is.null(sv_now)) "SVs: none" else paste("SVs:", paste(colnames(sv_now), collapse = ", ")), !is.null(sv_now)),
+    if (length(excluded()))
+      tags$span(class = "label label-warning", style = "margin-left:4px; font-size:12px;",
+                sprintf("%d sample(s) removed", length(excluded()))),
+    if (length(norm_skip_msg()))
+      tags$span(class = "label label-danger", style = "margin-left:4px; font-size:12px;", norm_skip_msg()),
+    tags$small(style = "color:#777; margin-left:8px;", "Downstream tabs use the latest stage."))
+})
+for (id in c("pipeline_status_data", "pipeline_status_norm", "pipeline_status_imp", "pipeline_status_sva", "pipeline_status_de"))
+  output[[id]] <- status_ui
+
+# ---------------- missingness filter ----------------
+observeEvent(input$run_filter, {
+  tryCatch({
+    m <- raw_aligned(); md <- sample_meta()[colnames(m), , drop = FALSE]
+    capture.output(res <- filter_by_group_missingness(m, md, threshold = input$miss_thr / 100,
+                                                      group_column = "Group"))
+    filt_rv(res); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL)
+    filter_msg(sprintf("Kept %d of %d proteins (>= %g%% valid values in at least one group).",
+                       nrow(res), nrow(m), input$miss_thr))
+  }, error = function(e) showNotification(conditionMessage(e), type = "error"))
+})
+observeEvent(input$reset_filter, {
+  filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL)
+  filter_msg("Filter removed.")
+})
+output$filter_msg <- renderText(filter_msg())
+
+# ---------------- QC plots: created automatically, laid out as a 2 x 2 grid ----------------
+data_ready <- reactive(tryCatch({ expr_raw(); sample_meta(); common(); TRUE }, error = function(e) FALSE))
+
+output$qc_stage_ui <- renderUI({
+  ch <- c("Raw" = "raw", if (!is.null(filt_rv())) c("Filtered" = "filtered"))
+  radioButtons("qc_stage", "Data shown in the QC plots", ch,
+               selected = if (!is.null(filt_rv())) "filtered" else "raw", inline = TRUE)
+})
+# raw counts of the samples in use (count inputs only) and the matrix behind the QC plots
+counts_aligned <- reactive({
+  cb <- counts_base(); req(!is.null(cb))
+  cb[, intersect(common(), colnames(cb)), drop = FALSE]
+})
+grp_vec <- reactive({ md <- sample_meta(); setNames(md$Group, rownames(md)) })
+qc_matrix <- reactive({
+  if (count_in_mode()) return(counts_to_logcpm(counts_aligned()))
+  if (identical(input$qc_stage, "filtered") && !is.null(filt_rv())) filt_rv() else raw_aligned()
+})
+pca_n <- reactive({ n <- input$pca_top_n; if (is.null(n)) 500 else if (is.na(n)) Inf else max(3, n) })
+# detection matrix for the Venn: a gene counts as detected where CPM >= threshold (count inputs), otherwise non-NA
+venn_matrix <- reactive({
+  if (!count_in_mode()) return(qc_matrix())
+  m <- counts_aligned(); cpm <- t(t(m) / pmax(colSums(m), 1)) * 1e6
+  d <- ifelse(cpm >= (input$venn_cpm %||% 1), 1, NA_real_); dimnames(d) <- dimnames(m); d
+})
+
+output$qc_opts_ui <- renderUI({
+  app_gen()                      # re-created (defaults restored) whenever the app is reset
+  req(data_ready())
+  tagList(
+    h4("QC plot options"),
+    uiOutput("qc_stage_ui"),
+    h5("PCA"),
+    numericInput("pca_top_n", "Top variable genes for PCA (blank = all)", 500, min = 3, step = 100),
+    fluidRow(
+      column(6, if (!count_in_mode()) selectInput("pca_mv", "Missing values", c("ppca", "nipals", "pcana"))),
+      column(6, checkboxInput("pca_names", "Sample names", TRUE),
+                checkboxInput("pca_ellipse", "Ellipses", FALSE))),
+    h5(paste0("Venn (detected ", feat_word(), ")")),
+    if (count_in_mode()) numericInput("venn_cpm", "Detected = CPM >= ", 1, min = 0, step = 0.5),
+    uiOutput("venn_groups_ui"),
+    uiOutput("venn_titles_ui"),
+    numericInput("venn_thr", "Detected in >= % of samples", 70, 0, 100, 5),
+    sliderInput("venn_alpha", "Fill opacity", 0.1, 0.9, 0.45, step = 0.05),
+    sliderInput("venn_font", "Overall font scale", 0.5, 3, 1, step = 0.1),
+    numericInput("venn_count", "Number size (blank = auto)", NA, min = 1, step = 0.5),
+    numericInput("venn_label", "Title size (blank = auto)", NA, min = 1, step = 0.5),
+    sliderInput("venn_ratio", "Circle size vs numbers (higher = smaller circles)", 1, 3, 1.5, step = 0.1))
+})
+
+output$venn_groups_ui <- renderUI({
+  lv <- unique(sample_meta()[common(), "Group"])
+  selectizeInput("venn_groups", "Groups to compare (2-7)", choices = lv, multiple = TRUE,
+                 selected = lv[seq_len(min(2, length(lv)))], options = list(maxItems = 7))
+})
+# one title box per circle; blank is allowed
+output$venn_titles_ui <- renderUI({
+  g <- input$venn_groups; req(length(g) > 0)
+  tagList(lapply(seq_along(g), function(i)
+    textInput(paste0("vt_", i), paste("Title of circle", i), value = g[i])))
+})
+
+qc <- reactiveValues(sel = NULL, bar = NULL, box = NULL, pca = NULL, venn = NULL)   # kept for the reset logic
+
+qc_group_md <- reactive({ m <- qc_matrix(); sample_meta()[colnames(m), , drop = FALSE] })
+
+qc_bar_path <- reactive({
+  req(data_ready()); m <- qc_matrix()
+  run_in_tmpdir(function() generate_barplot(m, qc_group_md(), group_colors_all(), plot_prefix = "qc",
+                                            width = 4200, height = 2400, ceiling_num = 100))$files[1]
+})
+qc_box_path <- reactive({
+  req(data_ready()); m <- qc_matrix()
+  run_in_tmpdir(function() generate_boxplot(m, qc_group_md(), group_colors_all(), plot_prefix = "qc"))$files[1]
+})
+qc_pca_obj <- reactive({
+  req(data_ready()); m <- qc_matrix()
+  res <- tryCatch(
+    my_plot_PCA_matrix(m, qc_group_md(), pca_method = "classic", top_n = if (is.infinite(pca_n())) "all" else pca_n(),
+                       scale = (in_mode() == "protein"), show_names = isTRUE(input$pca_names %||% TRUE),
+                       add_ellipse = isTRUE(input$pca_ellipse), fill_ellipse = FALSE, grid_lines = FALSE,
+                       width = 9, height = 7, output_path = tempfile(fileext = ".png"),
+                       group_colors = group_colors_all(), color_by = "Group",
+                       mv_handle = input$pca_mv %||% "ppca"),
+    error = function(e) e)
+  validate(need(!inherits(res, "error"), if (inherits(res, "error")) paste("PCA:", conditionMessage(res)) else ""))
+  res$pca_plot
+})
+# Venn: reactive, redraws whenever any option changes
+qc_venn_obj <- reactive({
+  req(data_ready())
+  m <- venn_matrix(); md <- qc_group_md()
+  g <- input$venn_groups
+  validate(need(length(g) >= 2, "Choose at least two groups for the Venn diagram."))
+  titles <- vapply(seq_along(g), function(i) input[[paste0("vt_", i)]] %||% g[i], character(1))
+  na_null <- function(x) if (is.null(x) || is.na(x)) NULL else x
+  # group order follows the selection so titles match the circles
+  mdv <- md[md$Group %in% g, , drop = FALSE]
+  mdv$Group <- factor(mdv$Group, levels = g); mdv <- mdv[order(mdv$Group), ]; mdv$Group <- as.character(mdv$Group)
+  res <- tryCatch(run_in_tmpdir(function() venn_of_detected(
+    m, mdv, threshold = (input$venn_thr %||% 70) / 100, group_colors = group_colors_all(),
+    group_labels = titles, filename = NULL,
+    font_scale = input$venn_font %||% 1, count_size = na_null(input$venn_count),
+    group_label_size = na_null(input$venn_label), expand_limits = input$venn_ratio %||% 1.5,
+    fill_alpha = input$venn_alpha %||% 0.45))$value, error = function(e) e)
+  validate(need(!inherits(res, "error"), if (inherits(res, "error")) paste("Venn:", conditionMessage(res)) else ""))
+  res
+})
+
+output$qc_grid_ui <- renderUI({
+  if (!data_ready())
+    return(helpText("Load the expression file and the sample info (or use the demo data): the QC plots appear automatically."))
+  dl <- function(id) downloadButton(id, "PNG", class = "btn-xs")
+  cell <- function(title, ui, id) div(class = "qc-cell", h5(title), ui, dl(id))
+  cq <- function(title, id) cell(title, plotOutput(paste0("cq_", id), height = "300px"), paste0("dl_cq_", id))
+  if (count_in_mode()) return(tagList(
+    fluidRow(column(6, cq("Library size", "lib")), column(6, cq("Genes detected per sample", "det"))),
+    fluidRow(column(6, cq("Count distribution (log2 CPM)", "dens")),
+             column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca"))),
+    fluidRow(column(6, cq("Sample correlation (log2 CPM)", "cor")), column(6, cq("Mean-variance of the counts", "mv"))),
+    if (!is.null(salmon_res()) && in_mode() %in% c("salmon_zip", "salmon_dir")) tagList(
+      hr(), h4("Salmon QC"),
+      fluidRow(column(6, cq("Mapping rate", "smap")), column(6, cq("Fragment length distribution", "sfld"))),
+      div(style = "overflow-x:auto;", tableOutput("salmon_qc_tbl"))),
+    hr(), fluidRow(column(6, cell("Venn diagram", plotOutput("qc_venn", height = "330px"), "dl_qc_venn"))),
+    uiOutput("venn_regions_ui")))
+  tagList(
+    fluidRow(column(6, cell("Number of proteins per sample", imageOutput("qc_bar", height = "auto"), "dl_qc_bar")),
+             column(6, cell("Box plot", imageOutput("qc_box", height = "auto"), "dl_qc_box"))),
+    fluidRow(column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca")),
+             column(6, cell("Venn diagram", plotOutput("qc_venn", height = "330px"), "dl_qc_venn"))),
+    uiOutput("venn_regions_ui"))
+})
+
+# ---- Proteins in the diagram (detected-proteins Venn only): every region with its proteins ----
+venn_vr <- reactive({
+  req(data_ready()); g <- input$venn_groups
+  validate(need(length(g) >= 2, ""))
+  titles <- vapply(seq_along(g), function(i) input[[paste0("vt_", i)]] %||% g[i], character(1))
+  md <- qc_group_md()
+  venn_regions(detected_sets(venn_matrix(), md, g, (input$venn_thr %||% 70) / 100, titles))
+})
+output$venn_regions_ui <- renderUI({
+  vr <- tryCatch(venn_vr(), error = function(e) NULL); req(vr)
+  tagList(hr(), h5(paste("Detected", feat_word(), "in the diagram")),
+    helpText("Every gene / protein is listed in exactly one region (the exact combination of groups it was detected in). ",
+             "Click a row to see its members, then copy them from the box."),
+    fluidRow(column(6, DT::DTOutput("venn_reg_dt")),
+             column(6, uiOutput("venn_reg_box"))),
+    downloadButton("dl_venn_xlsx", "Excel workbook (3 sheets)", class = "btn-sm"))
+})
+output$venn_reg_dt <- DT::renderDT({
+  vr <- venn_vr()
+  DT::datatable(vr$summary[, c("Region", "Count")], rownames = FALSE, selection = "single",
+                class = "compact stripe", options = list(pageLength = 15, dom = "tip", ordering = FALSE))
+})
+output$venn_reg_box <- renderUI({
+  vr <- venn_vr(); i <- input$venn_reg_dt_rows_selected
+  if (is.null(i)) return(helpText("Select a region on the left."))
+  r <- vr$summary$Region[i]; p <- vr$members[[r]]
+  tagList(tags$b(sprintf("%s: %d feature(s)", r, length(p))),
+          tags$textarea(readonly = NA, rows = 12, style = "width:100%; font-family:monospace;",
+                        onclick = "this.select();", paste(p, collapse = "\n")))
+})
+output$dl_venn_xlsx <- downloadHandler(
+  filename = function() "Venn_detected_proteins.xlsx",
+  content = function(file) venn_workbook(venn_vr(), file))
+
+# count-level QC plots (count inputs)
+cnt_plots <- list(
+  lib  = function() qc_lib_size(counts_aligned(), grp_vec(), group_colors_all()),
+  det  = function() qc_detected_genes(counts_aligned(), grp_vec(), group_colors_all()),
+  dens = function() qc_count_density(counts_aligned(), grp_vec(), group_colors_all()),
+  cor  = function() qc_sample_cor(qc_matrix(), grp_vec()),
+  mv   = function() qc_mean_var(counts_aligned()),
+  smap = function() qc_salmon_mapping(salmon_res()$qc[salmon_res()$qc$Sample %in% common(), ], grp_vec(), group_colors_all()),
+  sfld = function() { q <- salmon_res()$qc; p <- qc_salmon_fld(q[q$Sample %in% common(), ], grp_vec(), group_colors_all()); validate(need(!is.null(p), "No fragment-length files (libParams/flenDist.txt) in the upload.")); p })
+for (k in names(cnt_plots)) local({
+  kk <- k
+  output[[paste0("cq_", kk)]] <- renderPlot({ req(data_ready()); print(cnt_plots[[kk]]()) }, res = 100)
+  output[[paste0("dl_cq_", kk)]] <- downloadHandler(paste0("QC_", kk, ".png"),
+    function(file) ggplot2::ggsave(file, cnt_plots[[kk]](), width = 8, height = 5, dpi = 300, bg = "white"))
+})
+output$salmon_qc_tbl <- renderTable({ q <- salmon_res()$qc; q[q$Sample %in% common(), ] }, digits = 2)
+
+output$qc_bar <- renderImage({ list(src = qc_bar_path(), contentType = "image/png", width = "100%") }, deleteFile = FALSE)
+output$qc_box <- renderImage({ list(src = qc_box_path(), contentType = "image/png", width = "100%") }, deleteFile = FALSE)
+output$qc_pca  <- renderPlot({ print(qc_pca_obj()) }, res = 100)
+output$qc_venn <- renderPlot({ print(qc_venn_obj()) }, res = 100)
+
+output$dl_qc_bar  <- downloadHandler("QC_barplot.png", function(file) file.copy(qc_bar_path(), file))
+output$dl_qc_box  <- downloadHandler("QC_boxplot.png", function(file) file.copy(qc_box_path(), file))
+output$dl_qc_pca  <- downloadHandler("QC_PCA.png", function(file) ggplot2::ggsave(file, qc_pca_obj(), width = 9, height = 7, dpi = 300))
+output$dl_qc_venn <- downloadHandler("QC_venn.png", function(file)
+  ggplot2::ggsave(file, qc_venn_obj(), width = 8 / sqrt(input$venn_ratio %||% 1.5),
+                  height = 7 / sqrt(input$venn_ratio %||% 1.5), dpi = 300, bg = "white"))
+
+# ---- outlier detection: VST -> PCA (top N genes) -> robust Mahalanobis distance; the level only re-flags ----
+out_res <- reactiveVal(NULL)
+out_key <- reactive(paste(stage_key(qc_matrix()), pca_n(), input$out_k %||% 3))
+out_valid <- reactive({ r <- out_res(); if (!is.null(r) && identical(r$key_in, out_key())) r else NULL })
+out_a <- reactive({ a <- input$out_alpha; if (is.null(a) || is.na(a) || a <= 0 || a >= 1) 0.025 else a })
+output$out_msg <- renderUI({
+  if (!requireNamespace("rrcov", quietly = TRUE))
+    div(class = "alert alert-danger", style = "padding:6px; font-size:12px;", "The 'rrcov' package is not installed on this server.")
+})
+observeEvent(input$out_run, {
+  req(data_ready())
+  withProgress(message = "Detecting outliers...", value = 0.5, {
+    r <- tryCatch(if (count_in_mode()) pca_outliers(counts_aligned(), pca_n(), input$out_k %||% 3, "counts")
+                  else pca_outliers(qc_matrix(), pca_n(), input$out_k %||% 3, "log"), error = function(e) e)
+  })
+  if (inherits(r, "error")) return(showNotification(paste("Outlier detection:", conditionMessage(r)), type = "error", duration = NULL))
+  if (r$k < (input$out_k %||% 3)) showNotification(sprintf("Only %d PCs were used (too few samples for %d).", r$k, input$out_k %||% 3), type = "message")
+  r$key_in <- out_key(); out_res(r)
+})
+out_flag <- reactive({ r <- out_valid(); req(r); pca_outliers_flag(r, out_a()) })
+output$out_plot <- renderPlot({
+  r <- out_valid()
+  validate(need(!is.null(r), "Press 'Detect outliers' (uses the data and the top-N setting of the QC plots)."))
+  pca_outliers_plot(r, out_a(), grp_vec(), group_colors_all())
+}, res = 100)
+output$out_scores <- renderPlot({ r <- out_valid(); req(r); pca_outliers_scores_plot(r, out_a(), grp_vec(), group_colors_all()) }, res = 100)
+output$out_table <- renderTable({
+  r <- out_valid(); req(r)
+  d <- pca_outliers_table(r, out_a())
+  validate(need(nrow(d) > 0, "No sample is flagged at this level."))
+  d
+}, digits = 3)
+output$out_remove_ui <- renderUI({
+  r <- out_valid(); req(r)
+  n <- length(out_flag())
+  if (n == 0) return(helpText("No outliers at this level."))
+  actionButton("out_remove", sprintf("Remove detected outliers (%d)", n), class = "btn-warning")
+})
+observeEvent(input$out_remove, {
+  fl <- out_flag(); req(length(fl))
+  excluded(union(excluded(), fl))
+  showNotification(sprintf("%d sample(s) removed from the analysis: %s", length(fl), paste(fl, collapse = ", ")), type = "warning")
+})
+
+# ---- automatic tab switching on the Data page ----
+observeEvent(list(input$expr_file, input$star_files, salmon_res(), input$meta_file, input$load_demo), ignoreInit = TRUE, {
+  have_expr <- !is.null(input$expr_file) || !is.null(input$star_files) || !is.null(salmon_res())
+  both <- demo_on() || (have_expr && (!is.null(input$meta_file) || !is.null(salmon_res())))
+  sel <- if (both) "QC plots" else if (!is.null(input$meta_file)) "Sample info (with Group)" else "Expression data"
+  updateTabsetPanel(session, "data_tabs", selected = sel)
+})
+
+
+# ======================= editable tables (DT) =======================
+# edits are kept in *_work together with the key of the file they belong to: a new file / setting
+# automatically discards them
+expr_work <- reactiveVal(NULL); meta_work <- reactiveVal(NULL)
+expr_hdr <- reactiveVal(0); meta_hdr <- reactiveVal(0)
+df_key <- function(d) paste(dim(d), paste(names(d), collapse = "|"), sum(nchar(as.matrix(d)), na.rm = TRUE), collapse = "_")
+
+expr_raw <- reactive({
+  b <- expr_base(); w <- expr_work()
+  if (!is.null(w) && identical(attr(w, "src"), stage_key(b))) w else b
+})
+meta_raw <- reactive({
+  b <- meta_base(); w <- meta_work()
+  if (!is.null(w) && identical(attr(w, "src"), df_key(b))) w else b
+})
+
+# column headers are edited in place: click a header, type the new name, press Enter (or click away)
+header_rename_js <- function(id) sprintf(
+  "var cont = $(table.table().container());
+   function arm() { cont.find('thead th').attr('contenteditable', 'true').css({cursor: 'text'}); }
+   arm(); table.on('draw.dt', arm);
+   cont.on('focusin', 'thead th', function() { $(this).data('old', $(this).text().trim()); });
+   cont.on('focusout', 'thead th', function() {
+     var old = $(this).data('old'), nw = $(this).text().trim();
+     if (old === undefined) return;
+     if (nw === '') { $(this).text(old); return; }
+     if (nw !== old) Shiny.setInputValue('%s_colrename', {col: $(this).index(), name: nw, t: Date.now()}, {priority: 'event'});
+   });
+   cont.on('keydown', 'thead th', function(e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });", id)
+
+expr_df <- function(m) { d <- data.frame(rownames(m), m, check.names = FALSE, stringsAsFactors = FALSE); names(d)[1] <- id_label(); d }
+
+output$expr_dt <- DT::renderDT({
+  expr_hdr(); expr_base()
+  m <- isolate(expr_raw()); req(m)
+  d <- expr_df(m)
+  DT::datatable(d, rownames = FALSE, selection = "none", editable = list(target = "cell"),
+                class = "compact stripe nowrap", callback = DT::JS(header_rename_js("expr_dt")),
+                options = list(scrollX = TRUE, scrollY = "52vh", pageLength = 50, ordering = FALSE,   # headers are editable, so no sorting
+                               lengthMenu = c(25, 50, 100, 500), deferRender = TRUE)) %>%
+    DT::formatRound(columns = seq_len(ncol(d))[-1], digits = 3)
+})
+proxy_expr <- DT::dataTableProxy("expr_dt")
+
+observeEvent(input$expr_dt_cell_edit, {
+  info <- input$expr_dt_cell_edit; m <- expr_raw()
+  for (k in seq_len(nrow(info))) {
+    r <- info$row[k]; j <- info$col[k] + 1; v <- trimws(as.character(info$value[k]))
+    if (j == 1) {                                             # gene / protein name
+      if (!nzchar(v) || v %in% rownames(m)[-r]) showNotification("Names must be non-empty and unique.", type = "warning")
+      else rownames(m)[r] <- v
+    } else {
+      x <- if (!nzchar(v) || tolower(v) %in% c("na", "nan")) NA_real_ else suppressWarnings(as.numeric(v))
+      if (is.na(x) && nzchar(v) && !tolower(v) %in% c("na", "nan")) showNotification("Please enter a number (or leave empty for NA).", type = "warning")
+      else m[r, j - 1] <- x
+    }
+  }
+  attr(m, "src") <- stage_key(expr_base()); expr_work(m)
+  DT::replaceData(proxy_expr, expr_df(m), resetPaging = FALSE, rownames = FALSE)
+})
+observeEvent(input$expr_dt_colrename, {
+  a <- input$expr_dt_colrename; m <- expr_raw(); j <- a$col + 1; nm <- a$name
+  if (j == 1) { id_label(nm) }
+  else {
+    cn <- colnames(m)
+    if (nm %in% cn[-(j - 1)]) return(showNotification("That column name is already used.", type = "warning"))
+    cn[j - 1] <- nm; colnames(m) <- cn
+    attr(m, "src") <- stage_key(expr_base()); expr_work(m)
+  }
+  expr_hdr(expr_hdr() + 1)
+})
+
+output$meta_dt <- DT::renderDT({
+  meta_hdr(); meta_base()
+  d <- isolate(meta_raw()); req(d)
+  DT::datatable(d, rownames = FALSE, selection = "none", editable = list(target = "cell"),
+                class = "compact stripe nowrap", callback = DT::JS(header_rename_js("meta_dt")),
+                options = list(scrollX = TRUE, scrollY = "45vh", pageLength = 50, ordering = FALSE, deferRender = TRUE))
+})
+proxy_meta <- DT::dataTableProxy("meta_dt")
+
+observeEvent(input$meta_dt_cell_edit, {
+  info <- input$meta_dt_cell_edit; d <- meta_raw()
+  for (k in seq_len(nrow(info)))
+    d[info$row[k], info$col[k] + 1] <- DT::coerceValue(info$value[k], d[info$row[k], info$col[k] + 1])
+  attr(d, "src") <- df_key(meta_base()); meta_work(d)
+  DT::replaceData(proxy_meta, d, resetPaging = FALSE, rownames = FALSE)
+})
+observeEvent(input$meta_dt_colrename, {
+  a <- input$meta_dt_colrename; d <- meta_raw(); j <- a$col + 1; nm <- a$name
+  if (nm %in% names(d)[-j]) return(showNotification("That column name is already used.", type = "warning"))
+  names(d)[j] <- nm
+  attr(d, "src") <- df_key(meta_base()); meta_work(d); meta_hdr(meta_hdr() + 1)
+})
+
+output$group_counts <- renderTable({
+  md <- sample_meta()[common(), , drop = FALSE]
+  as.data.frame(table(Group = md$Group), responseName = "Samples")
+})

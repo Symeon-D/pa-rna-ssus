@@ -1,0 +1,153 @@
+# ==========================================================
+# Salmon folder ingestion (Phase 1)
+#   <root>/<sample>/quant.sf   (+ optional aux_info/meta_info.json, lib_format_counts.json, cmd_info.json,
+#                                libParams/flenDist.txt, logs/salmon_quant.log, quant.genes.sf)
+# Entry points: unzip_salmon() for an uploaded zip, read_salmon_dir() for a folder.
+# Needs the Bioconductor package 'tximport'.
+# ==========================================================
+
+# extracts a zip of Salmon output; bootstrap / equivalence-class files are skipped (large, not used here)
+unzip_salmon <- function(zipfile, exdir) {
+  z <- utils::unzip(zipfile, list = TRUE)
+  keep <- z$Name[!grepl("(^|/)(bootstrap|__MACOSX)(/|$)|eq_classes|\\.DS_Store", z$Name)]
+  if (any(grepl("(^|/)\\.\\.(/|$)", keep)) || any(grepl("^(/|[A-Za-z]:)", keep)))
+    stop("The zip file contains unsafe paths.")
+  if (!any(grepl("quant\\.sf(\\.gz)?$", keep))) stop("No 'quant.sf' found inside the zip file.")
+  dir.create(exdir, recursive = TRUE, showWarnings = FALSE)
+  utils::unzip(zipfile, files = keep, exdir = exdir)
+  exdir
+}
+
+# finds every quant.sf below `dir`; the sample name is the name of its folder
+find_salmon_files <- function(dir) {
+  f <- list.files(dir, pattern = "^quant\\.sf(\\.gz)?$", recursive = TRUE, full.names = TRUE)
+  f <- f[!grepl("(^|/)(bootstrap|__MACOSX)(/|$)", f)]
+  if (!length(f)) stop("No 'quant.sf' file found below this folder.")
+  nm <- sub("(_quant|\\.quant|_salmon)$", "", basename(dirname(f)))
+  if (anyDuplicated(nm)) stop("Sample folder names are not unique: ", paste(unique(nm[duplicated(nm)]), collapse = ", "))
+  if (length(f) < 2) stop("At least two samples are needed (found one quant.sf).")
+  setNames(f, nm)
+}
+
+# reads the optional per-sample QC files; every file is optional. Returns a data frame (+ attribute 'fld' = fragment length distributions)
+read_salmon_qc <- function(files) {
+  rd_json <- function(p) if (file.exists(p)) tryCatch(jsonlite::fromJSON(p), error = function(e) NULL) else NULL
+  g <- function(x, k, default = NA) { v <- x[[k]]; if (is.null(v) || !length(v)) default else v[[1]] }
+  fld <- list()
+  rows <- lapply(seq_along(files), function(i) {
+    d <- dirname(files[[i]]); nm <- names(files)[i]
+    mi  <- rd_json(file.path(d, "aux_info", "meta_info.json"))
+    lf  <- rd_json(file.path(d, "lib_format_counts.json"))
+    ci  <- rd_json(file.path(d, "cmd_info.json"))
+    fl  <- file.path(d, "libParams", "flenDist.txt")
+    flen <- if (file.exists(fl)) tryCatch(scan(fl, quiet = TRUE), error = function(e) NULL) else NULL
+    if (length(flen) > 1 && sum(flen) > 0) fld[[nm]] <<- flen / sum(flen)
+    lg <- file.path(d, "logs", "salmon_quant.log")
+    nwarn <- if (file.exists(lg)) tryCatch(sum(grepl("\\[warning\\]", readLines(lg, warn = FALSE), ignore.case = TRUE)), error = function(e) NA) else NA
+    opts <- if (!is.null(ci)) paste(intersect(c("gcBias", "seqBias", "posBias", "validateMappings", "allowDovetail"), names(ci)), collapse = ",") else NA
+    lt <- if (!is.null(mi$library_types)) paste(mi$library_types, collapse = ",") else g(lf, "expected_format")
+    data.frame(Sample = nm,
+               ReadsProcessed = as.numeric(g(mi, "num_processed")),
+               ReadsMapped    = as.numeric(g(mi, "num_mapped")),
+               MappingRate    = as.numeric(g(mi, "percent_mapped")),
+               LibraryType    = as.character(lt),
+               CompatibleFragmentRatio = as.numeric(g(lf, "compatible_fragment_ratio")),
+               SalmonVersion  = as.character(g(mi, "salmon_version")),
+               IndexHash      = substr(as.character(g(mi, "index_seq_hash")), 1, 8),
+               Bootstraps     = as.numeric(g(mi, "num_bootstraps", 0)),
+               MeanFragmentLength = if (length(flen) > 1 && sum(flen) > 0) sum((seq_along(flen) - 1) * flen) / sum(flen) else NA_real_,
+               Options        = as.character(opts),
+               LogWarnings    = as.numeric(nwarn),
+               stringsAsFactors = FALSE)
+  })
+  qc <- do.call(rbind, rows)
+  attr(qc, "fld") <- fld
+  qc
+}
+
+# human-readable warnings about the whole run (mixed versions / indexes / library types, low mapping rate)
+salmon_qc_warnings <- function(qc) {
+  w <- character(0)
+  if (length(unique(stats::na.omit(qc$SalmonVersion))) > 1) w <- c(w, "Samples were quantified with different Salmon versions: consider a batch covariate.")
+  if (length(unique(stats::na.omit(qc$IndexHash))) > 1) w <- c(w, "Samples were quantified against different indexes (index hash differs).")
+  if (length(unique(stats::na.omit(qc$LibraryType))) > 1) w <- c(w, "Library types differ between samples: check strandedness.")
+  low <- qc$Sample[!is.na(qc$MappingRate) & qc$MappingRate < 50]
+  if (length(low)) w <- c(w, paste0("Mapping rate below 50 %: ", paste(low, collapse = ", "), "."))
+  if (length(unique(stats::na.omit(qc$Options))) > 1) w <- c(w, "Salmon options (gcBias / seqBias ...) differ between samples.")
+  w
+}
+
+# transcript -> gene table from the OrgDb of the organism (Ensembl transcript ids; versions are removed)
+tx2gene_from_orgdb <- function(tx_ids, organism) {
+  db <- get_orgdb(organism)
+  key <- sub("\\.[0-9]+$", "", tx_ids)
+  if (!any(grepl("^(ENS[A-Z]*T[0-9]+|[A-Za-z0-9]+\\.[0-9]+[a-z]?(\\.[0-9]+)?)$", key[seq_len(min(200, length(key)))])))
+    stop("The transcript ids are not Ensembl ids: please upload a transcript-to-gene table (tx2gene).")
+  map <- tryCatch(suppressMessages(AnnotationDbi::select(db, keys = unique(key), keytype = "ENSEMBLTRANS", columns = "ENSEMBL")),
+                  error = function(e) NULL)
+  if (is.null(map) || !nrow(map)) stop("Could not map the transcripts to genes with the ", ORGANISMS[[organism]]$orgdb,
+                                       " annotation: please upload a transcript-to-gene table (tx2gene).")
+  map <- map[!is.na(map$ENSEMBL), , drop = FALSE]
+  data.frame(TXNAME = map$ENSEMBLTRANS, GENEID = map$ENSEMBL, stringsAsFactors = FALSE)
+}
+
+# gene-level counts straight from quant.genes.sf files (Salmon run with -g), no tximport needed
+read_salmon_genes_sf <- function(files) {
+  gf <- file.path(dirname(files), "quant.genes.sf")
+  if (!all(file.exists(gf))) return(NULL)
+  tabs <- lapply(gf, function(p) utils::read.delim(p, stringsAsFactors = FALSE))
+  genes <- tabs[[1]]$Name
+  if (!all(vapply(tabs, function(d) identical(d$Name, genes), logical(1)))) return(NULL)
+  cnt <- vapply(tabs, function(d) d$NumReads, numeric(length(genes)))
+  tpm <- vapply(tabs, function(d) d$TPM, numeric(length(genes)))
+  dimnames(cnt) <- dimnames(tpm) <- list(genes, names(files))
+  list(counts = cnt, abundance = tpm, length = NULL)
+}
+
+# main reader. tx2gene (optional data frame, 2 columns: transcript, gene) has priority over quant.genes.sf, which has priority over the OrgDb.
+read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript")) {
+  level <- match.arg(level)
+  files <- find_salmon_files(dir)
+  qc <- read_salmon_qc(files)
+  if (!requireNamespace("tximport", quietly = TRUE)) stop("The 'tximport' package is not installed.")
+  first_ids <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, nrows = 300)$Name
+  ens <- mean(grepl("^ENS[A-Z]*T[0-9]+\\.[0-9]+$", first_ids)) > 0.5      # only Ensembl versions are stripped (worm ids contain dots)
+  src <- NULL
+  if (level == "transcript") {
+    txi <- tximport::tximport(files, type = "salmon", txOut = TRUE, ignoreTxVersion = ens)
+    src <- "transcript level"
+  } else if (!is.null(tx2gene)) {
+    tx2gene <- as.data.frame(tx2gene)[, 1:2]; names(tx2gene) <- c("TXNAME", "GENEID")
+    txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene, ignoreTxVersion = ens)
+    src <- "uploaded tx2gene"
+  } else if (!is.null(gs <- read_salmon_genes_sf(files))) {
+    txi <- gs; src <- "quant.genes.sf"
+  } else {
+    t2g <- tx2gene_from_orgdb(first_ids, organism)
+    txi <- tximport::tximport(files, type = "salmon", tx2gene = t2g, ignoreTxVersion = ens)
+    src <- paste("OrgDb", ORGANISMS[[organism]]$orgdb)
+  }
+  counts <- as.matrix(txi$counts)
+  colnames(counts) <- names(files)
+  # draft sample sheet: user fills in Condition / Batch ... in the Sample info table
+  draft <- qc[, c("Sample", intersect(c("MappingRate", "ReadsProcessed", "LibraryType", "SalmonVersion"), names(qc))), drop = FALSE]
+  draft <- cbind(draft[, "Sample", drop = FALSE], Condition = "unassigned", draft[, -1, drop = FALSE])
+  list(counts = counts, abundance = txi$abundance, length = txi$length, qc = qc, meta = draft,
+       id_name = if (level == "gene") "Gene" else "Transcript",
+       note = sprintf("Salmon: %d samples, %d %s (%s)", ncol(counts), nrow(counts),
+                      if (level == "gene") "genes" else "transcripts", src),
+       warnings = salmon_qc_warnings(qc))
+}
+
+# optional transcript-to-gene table: 2 columns (transcript, gene), with or without a header row; csv / tsv / txt / xlsx
+read_tx2gene <- function(path, name = basename(path)) {
+  ext <- tolower(tools::file_ext(name))
+  d <- if (ext %in% c("xlsx", "xls")) as.data.frame(readxl::read_excel(path, col_names = FALSE))
+       else utils::read.delim(path, header = FALSE, sep = if (ext == "csv") "," else "	", stringsAsFactors = FALSE, quote = "\"")
+  if (ncol(d) < 2) stop("The table needs two columns: transcript id and gene id.")
+  d <- d[, 1:2]; names(d) <- c("TXNAME", "GENEID")
+  if (grepl("^(transcript|tx|target|name)", d$TXNAME[1], ignore.case = TRUE) && grepl("gene", d$GENEID[1], ignore.case = TRUE)) d <- d[-1, ]
+  d <- d[!is.na(d$TXNAME) & nzchar(d$TXNAME) & !is.na(d$GENEID) & nzchar(d$GENEID), ]
+  if (!nrow(d)) stop("The table is empty.")
+  d
+}
