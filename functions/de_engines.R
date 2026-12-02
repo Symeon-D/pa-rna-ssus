@@ -128,7 +128,8 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
   c(out, list(fit = NULL, cfit = NULL, design = design, contrast_matrix = cm, test = test,
               engine = paste0("DESeq2 Wald", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
               correlation = NULL, weights = NULL, warnings = warn,
-              disp = list(kind = "deseq2", mean = mc$baseMean, gene = mc$dispGeneEst, fit = mc$dispFit, final = mc$dispMap)))
+              disp = list(kind = "deseq2", mean = mc[["baseMean"]], gene = mc[["dispGeneEst"]], fit = mc[["dispFit"]],
+                          final = tryCatch(as.numeric(DESeq2::dispersions(dds)), error = function(e) mc[["dispMap"]]))))
 }
 
 # ---------------- dispatcher ----------------
@@ -173,14 +174,17 @@ plot_dispersion <- function(res) {
              ggplot2::labs(x = "Average log2 CPM", y = "Biological coefficient of variation", title = "edgeR dispersion (BCV)") + ggplot2::theme_bw())
   }
   if (!is.null(d) && identical(d$kind, "deseq2")) {
-    df <- data.frame(m = d$mean, gene = d$gene, fit = d$fit, final = d$final)
-    df <- df[is.finite(df$m) & df$m > 0 & is.finite(df$gene), ]
-    return(ggplot2::ggplot(df, ggplot2::aes(m)) + ggplot2::geom_point(ggplot2::aes(y = gene), size = 0.6, alpha = 0.4, colour = "grey40") +
-             ggplot2::geom_point(ggplot2::aes(y = final), size = 0.5, alpha = 0.4, colour = "#2c7bb6") +
-             ggplot2::geom_line(ggplot2::aes(y = fit), colour = "red", linewidth = 0.9) +
-             ggplot2::scale_x_log10() + ggplot2::scale_y_log10() +
-             ggplot2::labs(x = "Mean of normalised counts", y = "Dispersion", title = "DESeq2 dispersion (grey: gene-wise, blue: final, red: fit)") +
-             ggplot2::theme_bw())
+    n <- length(d$mean)
+    col <- function(x) if (length(x) == n) as.numeric(x) else rep(NA_real_, n)       # a column DESeq2 did not store is left out
+    df <- data.frame(m = as.numeric(d$mean), gene = col(d$gene), fit = col(d$fit), final = col(d$final))
+    df <- df[is.finite(df$m) & df$m > 0, , drop = FALSE]
+    p <- ggplot2::ggplot(df, ggplot2::aes(m))
+    if (any(is.finite(df$gene))) p <- p + ggplot2::geom_point(ggplot2::aes(y = gene), size = 0.6, alpha = 0.4, colour = "grey40", na.rm = TRUE)
+    if (any(is.finite(df$final))) p <- p + ggplot2::geom_point(ggplot2::aes(y = final), size = 0.5, alpha = 0.4, colour = "#2c7bb6", na.rm = TRUE)
+    if (any(is.finite(df$fit))) p <- p + ggplot2::geom_line(ggplot2::aes(y = fit), colour = "red", linewidth = 0.9, na.rm = TRUE)
+    return(p + ggplot2::scale_x_log10() + ggplot2::scale_y_log10() +
+             ggplot2::labs(x = "Mean of normalised counts", y = "Dispersion",
+                           title = "DESeq2 dispersion (grey: gene-wise, blue: final, red: fit)") + ggplot2::theme_bw())
   }
   if (!is.null(res$voom_xy)) {
     df <- data.frame(x = res$voom_xy$x, y = res$voom_xy$y)
