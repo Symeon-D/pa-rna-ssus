@@ -6,7 +6,7 @@
   (`keyType`, GO sets built in the same id type, Ensembl versions stripped).
 - Background defaults to the genes tested in the differential analysis (not the whole genome).
 - GSEA works for every engine: limma moderated t, edgeR signed sqrt(F), DESeq2 Wald (`stats_list` in `run_fgsea()`).
-- GeneCodis removed (`run_GeneCodis.R` deleted, method dropped from the UI and pipeline).
+- GeneCodis kept (restored after being removed by mistake); its organism name now comes from the registry.
 
 ## Phase 5 - edgeR and DESeq2 engines (unreleased, not yet run)
 - Engine selector in the DE tab for count inputs: limma-voom, edgeR quasi-likelihood (glmQLFit / glmQLFTest, glmTreat, F-tests)

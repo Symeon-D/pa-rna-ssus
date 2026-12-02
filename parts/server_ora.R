@@ -3,6 +3,7 @@
 ora_missing <- reactive({
   need <- c("callr", "stringr", "httr")
   if ("gprofiler" %in% input$ora_method) need <- c(need, "gprofiler2", "openxlsx", "dplyr")
+  if ("genecodis" %in% input$ora_method) need <- c(need, "jsonlite")
   if ("clusterprofiler" %in% input$ora_method) need <- c(need, "clusterProfiler", input$ora_org)
   if (isTRUE(input$ora_simplify)) need <- c(need, "rrvgo", input$ora_org)
   if (isTRUE(input$ora_cp_simplify)) need <- c(need, "clusterProfiler")

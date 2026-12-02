@@ -3,10 +3,10 @@
 # One place that knows every supported species; later phases (ORA / GSEA / rrvgo) will read from it too.
 # ==========================================================
 ORGANISMS <- list(
-  human = list(label = "Homo sapiens (human)",     orgdb = "org.Hs.eg.db", gprofiler = "hsapiens",     kegg = "hsa", taxid = 9606),
-  mouse = list(label = "Mus musculus (mouse)",     orgdb = "org.Mm.eg.db", gprofiler = "mmusculus",    kegg = "mmu", taxid = 10090),
-  rat   = list(label = "Rattus norvegicus (rat)",  orgdb = "org.Rn.eg.db", gprofiler = "rnorvegicus",  kegg = "rno", taxid = 10116),
-  worm  = list(label = "Caenorhabditis elegans",   orgdb = "org.Ce.eg.db", gprofiler = "celegans",     kegg = "cel", taxid = 6239)
+  human = list(label = "Homo sapiens (human)",     orgdb = "org.Hs.eg.db", gprofiler = "hsapiens",     kegg = "hsa", genecodis = "Homo sapiens", taxid = 9606),
+  mouse = list(label = "Mus musculus (mouse)",     orgdb = "org.Mm.eg.db", gprofiler = "mmusculus",    kegg = "mmu", genecodis = "Mus musculus", taxid = 10090),
+  rat   = list(label = "Rattus norvegicus (rat)",  orgdb = "org.Rn.eg.db", gprofiler = "rnorvegicus",  kegg = "rno", genecodis = "Rattus norvegicus", taxid = 10116),
+  worm  = list(label = "Caenorhabditis elegans",   orgdb = "org.Ce.eg.db", gprofiler = "celegans",     kegg = "cel", genecodis = "Caenorhabditis elegans", taxid = 6239)
 )
 
 organism_choices <- function() setNames(names(ORGANISMS), vapply(ORGANISMS, function(o) o$label, character(1)))

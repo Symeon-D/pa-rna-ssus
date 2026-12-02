@@ -60,7 +60,7 @@ tab_ora <- function() {
                      selected = "all"),
         uiOutput("ora_bg_note"),
         h5("Methods"),
-        checkboxGroupInput("ora_method", NULL, c("gprofiler", "clusterprofiler"),
+        checkboxGroupInput("ora_method", NULL, c("gprofiler", "genecodis", "clusterprofiler"),
                            selected = "gprofiler", inline = TRUE),
         checkboxGroupInput("ora_ont", "Ontologies", c("GO:BP", "GO:MF", "GO:CC"),
                            selected = "GO:BP", inline = TRUE),
