@@ -1,5 +1,10 @@
 # Changelog
 
+## Hide genes and samples (ported from Pro-teus)
+- Eye icon at the start of every row of the *Expression data* table hides that gene (rRNA, mitochondrial, spike-ins ...): the raw counts lose the row, so library
+  sizes, filtering, normalization and statistics never see it. Eye icon in *Sample info* removes / restores a sample (replaces the selection box).
+  Changing either resets filter, normalization and results. Also ported: sparse "NaN" sample columns on import, and gene-name fallbacks for rows without a name.
+
 ## Phase 7 - polish (unreleased, not yet run)
 - "Report" button: Markdown methods report (`functions/session_report.R`, `parts/server_report.R`).
 - README rewritten; `make_manifest.R` checks the RNA-seq packages. `manifest.json` must be regenerated on a machine with R.

@@ -23,7 +23,7 @@ observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$sal
 
 # ======================= SAMPLES REMOVED / RESTORED =======================
 # The matched sample list changes: pipeline stages restart from the raw (reduced) data and every result is cleared.
-observeEvent(excluded(), ignoreInit = TRUE, {
+observeEvent(list(excluded(), excl_gene()), ignoreInit = TRUE, {
   if (!is.null(job$proc) && job$proc$is_alive()) { job$stopped <- TRUE; job$proc$kill_tree() }
   filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL); filter_msg(""); norm_skip_msg(character(0))
   cnt_filt(NULL); nf_rv(NULL)
@@ -39,5 +39,5 @@ observeEvent(excluded(), ignoreInit = TRUE, {
   }
 })
 observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$salmon_go, input$input_mode, input$meta_file, input$load_demo), ignoreInit = TRUE, {
-  excluded(character(0)); out_res(NULL); norm_skip_msg(character(0))
+  excluded(character(0)); out_res(NULL); norm_skip_msg(character(0)); excl_gene_rv(list(src = NULL, names = character(0)))
 })

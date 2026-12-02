@@ -2,10 +2,9 @@
 COUNT_MODES <- c("counts", "featurecounts", "star", "salmon_zip", "salmon_dir")
 in_mode <- reactive(input$input_mode %||% "counts")
 count_mode <- reactive(in_mode() %in% COUNT_MODES)          # raw counts available (QC on counts, DE on counts later)
-feat_word <- reactive(if (in_mode() == "protein") "proteins" else "genes")
 
 demo_on <- reactiveVal(FALSE)
-demo_cache <- reactive(if (in_mode() == "protein") make_demo_data() else make_demo_counts())
+demo_cache <- reactive(make_demo_counts())
 observeEvent(input$load_demo, demo_on(TRUE))
 observeEvent(input$expr_file, demo_on(FALSE), ignoreInit = TRUE)
 observeEvent(input$star_files, demo_on(FALSE), ignoreInit = TRUE)
@@ -18,12 +17,6 @@ id_label <- reactiveVal("Names")          # name of the gene / protein column in
 # tables / downloads show the real column name instead of a generic one
 as_names <- function(df) { if ("Protein" %in% names(df)) names(df)[names(df) == "Protein"] <- id_label(); df }
 
-# gene-name column: auto-detected from the file, with a selector as fallback / override
-expr_info <- reactive({
-  req(input$expr_file)
-  tryCatch(inspect_expression_file(input$expr_file$datapath, input$expr_file$name),
-           error = function(e) read_fail("expression file", conditionMessage(e)))
-})
 # table with one row per gene (count table / pre-normalised table): read once, shared by the id-column selector and the readers
 count_df <- reactive({
   req(input$expr_file)
@@ -33,9 +26,9 @@ count_df <- reactive({
 
 output$input_ui <- renderUI({
   switch(in_mode(),
-    counts = , norm = , protein = , featurecounts = fileInput("expr_file", switch(in_mode(),
+    counts = , norm = , featurecounts = fileInput("expr_file", switch(in_mode(),
         counts = "Raw count table (genes x samples)", featurecounts = "featureCounts output file",
-        norm = "Pre-normalised table", protein = "Expression file"), width = "100%",
+        norm = "Pre-normalised table"), width = "100%",
         accept = c(".csv", ".tsv", ".txt", ".xlsx", ".xls")),
     star = tagList(
       fileInput("star_files", "STAR ReadsPerGene.out.tab files (one per sample)", multiple = TRUE, width = "100%"),
@@ -57,7 +50,6 @@ salmon_opts_ui <- function() tagList(
 
 output$log2_ui <- renderUI({
   switch(in_mode(),
-    protein = checkboxInput("log2", "log2 transform (only for raw, non-log intensities)", FALSE),
     norm = checkboxInput("log2", "log2(x + 1) transform (tick for CPM / TPM that are not on a log scale)", FALSE),
     tagList(
       checkboxInput("to_symbol", "Convert Ensembl / Entrez ids to gene symbols", FALSE),
@@ -77,48 +69,12 @@ output$gene_col_ui <- renderUI({
                        setNames(seq_along(cn), ifelse(nzchar(cn), cn, "(unnamed first column)")),
                        selected = if (length(chr)) chr[1] else 1))
   }
-  if (in_mode() != "protein") return(NULL)
-  req(input$expr_file); info <- expr_info()
-  nm <- info$cols[info$candidates]
-  ch <- setNames(as.character(info$candidates), ifelse(nzchar(nm), nm, "(unnamed first column)"))
-  tagList(
-    selectInput("gene_col", "Column holding gene names", choices = c("- select -" = "", ch),
-                selected = if (is.na(info$auto)) "" else as.character(info$auto)),
-    if (is.na(info$auto))
-      div(class = "alert alert-warning", style = "padding:6px; font-size:12px;",
-          "The gene-name column could not be identified automatically. Please indicate which column holds the gene names."))
+  NULL
 })
 read_fail <- function(what, msg) {
   showNotification(paste0("Could not read the ", what, ": ", msg), type = "error", duration = NULL)
   req(FALSE)       # stop quietly - the app stays responsive
 }
-
-expr_base_protein <- reactive({
-  if (demo_on()) {
-    det_fmt("demo data"); id_label("Genes")
-    m <- demo_cache()$expr
-    if (isTRUE(input$log2)) m <- safe_log2(m)
-    return(m)
-  }
-  req(input$expr_file)
-  gc <- input$gene_col; req(!is.null(gc))
-  if (!nzchar(gc)) {
-    showNotification("Please indicate which column holds the gene names ('Column holding gene names').", type = "warning")
-    req(FALSE)
-  }
-  r <- tryCatch(read_expression_file(input$expr_file$datapath, input$expr_file$name, id_col = as.integer(gc)),
-                error = function(e) e)
-  if (inherits(r, "error")) { det_fmt("")
-    read_fail("expression file", paste0(conditionMessage(r),
-      " Expected a protein matrix, MaxQuant proteinGroups.txt, DIA-NN pg_matrix or a Perseus export.")) }
-  m <- r$m
-  if (nrow(m) < 2 || ncol(m) < 2 || all(is.na(m))) { det_fmt("")
-    read_fail("expression file", "it contains fewer than 2 proteins/samples or no numeric values.") }
-  det_fmt(format_label(r$format))
-  id_label(if (!is.null(r$id_name) && nzchar(r$id_name)) r$id_name else "Names")
-  if (!r$log2_applied && isTRUE(input$log2)) m <- safe_log2(m)
-  m
-})
 
 # ---------------- Salmon (zip or local folder) ----------------
 salmon_res <- reactiveVal(NULL)
@@ -192,7 +148,6 @@ counts_base <- reactive({
 # the matrix every downstream tab sees: log2-CPM of the counts (until the filtering / normalization step exists)
 expr_base <- reactive({
   md <- in_mode()
-  if (md == "protein") return(expr_base_protein())
   if (md == "norm") {
     if (demo_on()) { det_fmt("demo data (simulated, log2 CPM)"); id_label("Gene"); return(counts_to_logcpm(demo_cache()$counts)) }
     req(input$expr_file); req(input$gene_col); req(nzchar(input$gene_col))
@@ -269,20 +224,6 @@ common <- reactive({
   cs
 })
 
-output$excl_pick_ui <- renderUI({
-  am <- all_matched(); ex <- excluded()
-  selectizeInput("excl_pick", NULL, multiple = TRUE, width = "100%",
-                 choices = setNames(am, ifelse(am %in% ex, paste0(am, "  (removed)"), am)),
-                 options = list(placeholder = "choose samples...", plugins = list("remove_button")))
-})
-observeEvent(input$excl_add, {
-  pk <- input$excl_pick; req(length(pk))
-  excluded(union(excluded(), pk))
-})
-observeEvent(input$excl_restore, {
-  pk <- input$excl_pick; req(length(pk))
-  excluded(setdiff(excluded(), pk))
-})
 observeEvent(input$excl_restore_all, excluded(character(0)))
 output$excl_status <- renderUI({
   ex <- excluded()
@@ -305,10 +246,10 @@ output$data_status <- renderUI({
   tagList(
     if (nzchar(det_fmt())) tags$p(tags$b("Detected format: "), det_fmt()),
     tags$p(sprintf("%d %s x %d columns | %d samples matched with sample info | %d groups%s",
-                   nrow(m), feat_word(), ncol(m), length(common()),
+                   nrow(m), "genes", ncol(m), length(common()),
                    length(unique(sample_meta()[common(), "Group"])),
-                   if (in_mode() == "protein") sprintf(" | %.1f%% missing values.", 100 * mean(is.na(m))) else ".")),
-    if (in_mode() != "protein") helpText("The table shows log2 CPM values computed from the counts (raw counts are used for the QC plots)."),
+                   ".")),
+    helpText("The table shows log2 CPM values computed from the counts (raw counts are used for the QC plots)."),
     lapply(salmon_res()$warnings, function(w) div(class = "alert alert-warning", style = "padding:6px; font-size:12px;", w)),
     if (length(setdiff(colnames(m), rownames(sample_meta()))))
       tags$p(style = "color:#a94442;", "Not in sample info: ",
@@ -331,7 +272,23 @@ group_colors_all <- reactive({
 })
 
 # ---------------- pipeline state ----------------
-raw_aligned <- reactive(expr_raw()[, common(), drop = FALSE])
+# genes hidden by the user (eye icon in the expression table, e.g. rRNA / mitochondrial / spike-in genes).
+# They stay in the table (faded) but every downstream stage starts without them: the raw counts lose the rows,
+# so library sizes, filtering, normalization and the statistics never see them. Kept with the key of the file they belong
+# to, so a new file / log2 change discards them.
+excl_gene_rv <- reactiveVal(list(src = NULL, names = character(0)))
+excl_gene <- reactive({
+  s <- excl_gene_rv()
+  if (identical(s$src, stage_key(expr_base()))) s$names else character(0)
+})
+expr_edited <- reactive({ w <- expr_work(); !is.null(w) && identical(attr(w, "src"), stage_key(expr_base())) })
+raw_aligned <- reactive({
+  # count inputs: log2 CPM of the counts that are left (CPM is computed without the hidden genes), unless the table was edited by hand
+  m <- if (count_mode() && !expr_edited()) counts_to_logcpm(counts_aligned())
+       else { m <- expr_raw()[, common(), drop = FALSE]; m[!(rownames(m) %in% excl_gene()), , drop = FALSE] }
+  validate(need(nrow(m) > 1, "Fewer than two genes are left: restore some genes in the 'Expression data' tab."))
+  m
+})
 filt_rv <- reactiveVal(NULL); norm_rv <- reactiveVal(NULL); imp_rv <- reactiveVal(NULL)
 norm_label <- reactiveVal(NULL); imp_label <- reactiveVal(NULL); filter_msg <- reactiveVal("")
 cnt_filt <- reactiveVal(NULL); nf_rv <- reactiveVal(NULL)   # filtered raw counts; normalization result (server_norm.R)
@@ -342,8 +299,6 @@ observeEvent(raw_aligned(), {
   norm_label(NULL); imp_label(NULL); filter_msg(""); cnt_filt(NULL); nf_rv(NULL)
 })
 
-norm_input <- reactive(filt_rv() %||% raw_aligned())
-imp_input  <- reactive(norm_rv() %||% norm_input())
 final_expr <- reactive(imp_rv() %||% norm_rv() %||% filt_rv() %||% raw_aligned())
 
 status_ui <- renderUI({
@@ -360,6 +315,9 @@ status_ui <- renderUI({
     if (length(excluded()))
       tags$span(class = "label label-warning", style = "margin-left:4px; font-size:12px;",
                 sprintf("%d sample(s) removed", length(excluded()))),
+    if (length(excl_gene()))
+      tags$span(class = "label label-warning", style = "margin-left:4px; font-size:12px;",
+                sprintf("%d gene(s) hidden", length(excl_gene()))),
     if (length(norm_skip_msg()))
       tags$span(class = "label label-danger", style = "margin-left:4px; font-size:12px;", norm_skip_msg()),
     tags$small(style = "color:#777; margin-left:8px;", "Downstream tabs use the latest stage."))
@@ -378,7 +336,9 @@ output$qc_stage_ui <- renderUI({
 # raw counts of the samples in use (count inputs only) and the matrix behind the QC plots
 counts_aligned <- reactive({
   cb <- counts_base(); req(!is.null(cb))
-  cb[, intersect(common(), colnames(cb)), drop = FALSE]
+  cb <- cb[!(rownames(cb) %in% excl_gene()), intersect(common(), colnames(cb)), drop = FALSE]
+  validate(need(nrow(cb) > 1, "Fewer than two genes are left: restore some genes in the 'Expression data' tab."))
+  cb
 })
 grp_vec <- reactive({ md <- sample_meta(); setNames(md$Group, rownames(md)) })
 qc_matrix <- reactive({
@@ -405,7 +365,7 @@ output$qc_opts_ui <- renderUI({
       column(6, if (!count_mode()) selectInput("pca_mv", "Missing values", c("ppca", "nipals", "pcana"))),
       column(6, checkboxInput("pca_names", "Sample names", TRUE),
                 checkboxInput("pca_ellipse", "Ellipses", FALSE))),
-    h5(paste0("Venn (detected ", feat_word(), ")")),
+    h5("Venn (detected genes)"),
     if (count_mode()) numericInput("venn_cpm", "Detected = CPM >= ", 1, min = 0, step = 0.5),
     uiOutput("venn_groups_ui"),
     uiOutput("venn_titles_ui"),
@@ -446,7 +406,7 @@ qc_pca_obj <- reactive({
   req(data_ready()); m <- qc_matrix()
   res <- tryCatch(
     my_plot_PCA_matrix(m, qc_group_md(), pca_method = "classic", top_n = if (is.infinite(pca_n())) "all" else pca_n(),
-                       scale = (in_mode() == "protein"), show_names = isTRUE(input$pca_names %||% TRUE),
+                       scale = FALSE, show_names = isTRUE(input$pca_names %||% TRUE),
                        add_ellipse = isTRUE(input$pca_ellipse), fill_ellipse = FALSE, grid_lines = FALSE,
                        width = 9, height = 7, output_path = tempfile(fileext = ".png"),
                        group_colors = group_colors_all(), color_by = "Group",
@@ -511,7 +471,7 @@ venn_vr <- reactive({
 })
 output$venn_regions_ui <- renderUI({
   vr <- tryCatch(venn_vr(), error = function(e) NULL); req(vr)
-  tagList(hr(), h5(paste("Detected", feat_word(), "in the diagram")),
+  tagList(hr(), h5("Detected genes in the diagram"),
     helpText("Every gene / protein is listed in exactly one region (the exact combination of groups it was detected in). ",
              "Click a row to see its members, then copy them from the box."),
     fluidRow(column(6, DT::DTOutput("venn_reg_dt")),
@@ -647,27 +607,70 @@ header_rename_js <- function(id) sprintf(
    });
    cont.on('keydown', 'thead th', function(e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });", id)
 
-expr_df <- function(m) { d <- data.frame(rownames(m), m, check.names = FALSE, stringsAsFactors = FALSE); names(d)[1] <- id_label(); d }
+# first column = eye icon (click: hide / use the row), then the data. The icons are refreshed in the browser
+# (message "excl_icons"), so it also works while a search filter or another page is active.
+excl_icon_html <- function(hidden, what)
+  ifelse(hidden,
+         sprintf('<i class="fa fa-eye-slash excl-ico excl-on" title="Hidden from the analysis - click to use this %s again"></i>', what),
+         sprintf('<i class="fa fa-eye excl-ico" title="Click to hide this %s from the analysis"></i>', what))
+excl_click_js <- function(id) sprintf("
+  var cont = $(table.table().container());
+  cont.on('click', 'tbody td:first-child', function() {
+    var idx = table.row($(this).closest('tr')).index(); if (idx === undefined) return;
+    Shiny.setInputValue('%s_excl', {row: idx + 1, t: Date.now()}, {priority: 'event'});
+  });
+  function lock() { cont.find('thead th:first-child').attr('contenteditable', 'false').css({cursor: 'default'}); }
+  lock(); table.on('draw.dt', lock);", id)
+excl_row_cb <- DT::JS("function(row, data) { $(row).toggleClass('row-excl', String(data[0]).indexOf('excl-on') > -1); }")
+send_icons <- function(id, hidden, what)
+  session$sendCustomMessage("excl_icons", list(id = id, html = as.list(excl_icon_html(hidden, what))))
+
+expr_df <- function(m) {
+  d <- data.frame(excl_icon_html(rownames(m) %in% isolate(excl_gene()), "gene"), rownames(m), m,
+                  check.names = FALSE, stringsAsFactors = FALSE)
+  names(d)[1:2] <- c(" ", id_label()); d
+}
 
 output$expr_dt <- DT::renderDT({
   expr_hdr(); expr_base()
   m <- isolate(expr_raw()); req(m)
   d <- expr_df(m)
-  DT::datatable(d, rownames = FALSE, selection = "none", editable = list(target = "cell"),
-                class = "compact stripe nowrap", callback = DT::JS(header_rename_js("expr_dt")),
+  DT::datatable(d, rownames = FALSE, selection = "none", escape = -1,
+                editable = list(target = "cell", disable = list(columns = 0)),
+                class = "compact stripe nowrap", callback = DT::JS(paste(header_rename_js("expr_dt"), excl_click_js("expr_dt"), sep = "\n")),
                 options = list(scrollX = TRUE, scrollY = "52vh", pageLength = 50, ordering = FALSE,   # headers are editable, so no sorting
-                               lengthMenu = c(25, 50, 100, 500), deferRender = TRUE)) %>%
-    DT::formatRound(columns = seq_len(ncol(d))[-1], digits = 3)
-})
+                               lengthMenu = c(25, 50, 100, 500), deferRender = TRUE, rowCallback = excl_row_cb)) %>%
+    DT::formatRound(columns = seq_len(ncol(d))[-(1:2)], digits = 3)
+}, server = FALSE)     # client-side table: the icons are changed in the browser, a server-side redraw would undo them
 proxy_expr <- DT::dataTableProxy("expr_dt")
+
+observeEvent(input$expr_dt_excl, {
+  m <- expr_raw(); nm <- rownames(m)[input$expr_dt_excl$row]; req(length(nm) == 1, !is.na(nm))
+  ex <- excl_gene(); ex <- if (nm %in% ex) setdiff(ex, nm) else union(ex, nm)
+  excl_gene_rv(list(src = stage_key(expr_base()), names = ex))
+})
+observeEvent(input$excl_gene_restore, excl_gene_rv(list(src = stage_key(expr_base()), names = character(0))))
+observe({                     # keep the icons / faded rows in step with the hidden set
+  ex <- excl_gene(); m <- isolate(tryCatch(expr_raw(), error = function(e) NULL)); req(m)
+  send_icons("expr_dt", rownames(m) %in% ex, "gene")
+})
+output$excl_gene_ui <- renderUI({
+  n <- length(excl_gene()); req(n > 0)
+  div(class = "alert alert-warning", style = "padding:6px; font-size:12px;",
+      sprintf("%d gene(s) hidden from the analysis (faded rows). ", n),
+      actionButton("excl_gene_restore", "Use all genes again", class = "btn-xs"))
+})
 
 observeEvent(input$expr_dt_cell_edit, {
   info <- input$expr_dt_cell_edit; m <- expr_raw()
   for (k in seq_len(nrow(info))) {
-    r <- info$row[k]; j <- info$col[k] + 1; v <- trimws(as.character(info$value[k]))
+    r <- info$row[k]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
     if (j == 1) {                                             # gene / protein name
       if (!nzchar(v) || v %in% rownames(m)[-r]) showNotification("Names must be non-empty and unique.", type = "warning")
-      else rownames(m)[r] <- v
+      else {
+        old <- rownames(m)[r]; rownames(m)[r] <- v
+        if (old %in% excl_gene()) excl_gene_rv(list(src = stage_key(expr_base()), names = c(setdiff(excl_gene(), old), v)))
+      }
     } else {
       x <- if (!nzchar(v) || tolower(v) %in% c("na", "nan")) NA_real_ else suppressWarnings(as.numeric(v))
       if (is.na(x) && nzchar(v) && !tolower(v) %in% c("na", "nan")) showNotification("Please enter a number (or leave empty for NA).", type = "warning")
@@ -678,8 +681,9 @@ observeEvent(input$expr_dt_cell_edit, {
   DT::replaceData(proxy_expr, expr_df(m), resetPaging = FALSE, rownames = FALSE)
 })
 observeEvent(input$expr_dt_colrename, {
-  a <- input$expr_dt_colrename; m <- expr_raw(); j <- a$col + 1; nm <- a$name
-  if (j == 1) { id_label(nm) }
+  a <- input$expr_dt_colrename; m <- expr_raw(); j <- a$col; nm <- a$name      # column 0 is the eye icon
+  if (j == 0) { }
+  else if (j == 1) { id_label(nm) }
   else {
     cn <- colnames(m)
     if (nm %in% cn[-(j - 1)]) return(showNotification("That column name is already used.", type = "warning"))
@@ -689,24 +693,49 @@ observeEvent(input$expr_dt_colrename, {
   expr_hdr(expr_hdr() + 1)
 })
 
+# sample info: same eye icon; the sample names are read from the sample-name column
+meta_sample_names <- function(d) {
+  sc <- isolate(input$sample_col); if (is.null(sc) || !sc %in% names(d)) sc <- names(d)[1]
+  as.character(d[[sc]])
+}
+meta_df <- function(d) {
+  out <- data.frame(excl_icon_html(meta_sample_names(d) %in% isolate(excluded()), "sample"), d,
+                    check.names = FALSE, stringsAsFactors = FALSE)
+  names(out)[1] <- " "; out
+}
 output$meta_dt <- DT::renderDT({
   meta_hdr(); meta_base()
   d <- isolate(meta_raw()); req(d)
-  DT::datatable(d, rownames = FALSE, selection = "none", editable = list(target = "cell"),
-                class = "compact stripe nowrap", callback = DT::JS(header_rename_js("meta_dt")),
-                options = list(scrollX = TRUE, scrollY = "45vh", pageLength = 50, ordering = FALSE, deferRender = TRUE))
-})
+  DT::datatable(meta_df(d), rownames = FALSE, selection = "none", escape = -1,
+                editable = list(target = "cell", disable = list(columns = 0)),
+                class = "compact stripe nowrap",
+                callback = DT::JS(paste(header_rename_js("meta_dt"), excl_click_js("meta_dt"), sep = "\n")),
+                options = list(scrollX = TRUE, scrollY = "45vh", pageLength = 50, ordering = FALSE, deferRender = TRUE,
+                               rowCallback = excl_row_cb))
+}, server = FALSE)
 proxy_meta <- DT::dataTableProxy("meta_dt")
 
+observeEvent(input$meta_dt_excl, {
+  nm <- meta_sample_names(meta_raw())[input$meta_dt_excl$row]; req(length(nm) == 1, !is.na(nm))
+  if (!nm %in% all_matched())
+    return(showNotification("This sample is not matched to a column of the expression data, so it is not used anyway.", type = "message"))
+  ex <- excluded(); excluded(if (nm %in% ex) setdiff(ex, nm) else union(ex, nm))
+})
+observe({                     # also follows the restore button and the outlier removal
+  ex <- excluded(); d <- isolate(tryCatch(meta_raw(), error = function(e) NULL)); req(d)
+  send_icons("meta_dt", meta_sample_names(d) %in% ex, "sample")
+})
+
 observeEvent(input$meta_dt_cell_edit, {
-  info <- input$meta_dt_cell_edit; d <- meta_raw()
+  info <- input$meta_dt_cell_edit; d <- meta_raw()               # column 0 is the eye icon
   for (k in seq_len(nrow(info)))
-    d[info$row[k], info$col[k] + 1] <- DT::coerceValue(info$value[k], d[info$row[k], info$col[k] + 1])
+    d[info$row[k], info$col[k]] <- DT::coerceValue(info$value[k], d[info$row[k], info$col[k]])
   attr(d, "src") <- df_key(meta_base()); meta_work(d)
-  DT::replaceData(proxy_meta, d, resetPaging = FALSE, rownames = FALSE)
+  DT::replaceData(proxy_meta, meta_df(d), resetPaging = FALSE, rownames = FALSE)
 })
 observeEvent(input$meta_dt_colrename, {
-  a <- input$meta_dt_colrename; d <- meta_raw(); j <- a$col + 1; nm <- a$name
+  a <- input$meta_dt_colrename; d <- meta_raw(); j <- a$col; nm <- a$name      # column 0 is the eye icon
+  if (j == 0) return(meta_hdr(meta_hdr() + 1))
   if (nm %in% names(d)[-j]) return(showNotification("That column name is already used.", type = "warning"))
   names(d)[j] <- nm
   attr(d, "src") <- df_key(meta_base()); meta_work(d); meta_hdr(meta_hdr() + 1)

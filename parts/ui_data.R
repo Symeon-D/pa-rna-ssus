@@ -8,11 +8,22 @@ INPUT_MODES <- c("Count table (genes x samples)" = "counts",
 
 tab_data <- function() {
   tabPanel("1. Data & QC",
+    tags$script(HTML("
+      Shiny.addCustomMessageHandler('excl_icons', function(m) {
+        var el = $('#' + m.id), tb = el.find('.dataTables_scrollBody table.dataTable');
+        if (!tb.length) tb = el.find('table.dataTable').first();
+        if (!tb.length || !$.fn.dataTable.isDataTable(tb[0])) return;
+        var t = tb.DataTable(), h = [].concat(m.html);
+        t.rows().every(function(i) { var d = this.data(); if (h[i] !== undefined && d[0] !== h[i]) { d[0] = h[i]; this.data(d); } });
+        t.draw(false);
+      });")),
     tags$style(HTML("
       .data-scroll { height: calc(100vh - 300px); overflow: auto; scrollbar-width: thin; border: 1px solid #eee; }
       .data-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
       .data-scroll::-webkit-scrollbar-thumb { background: #bbb; border-radius: 4px; }
       .expr-tbl th, .expr-tbl td { padding: 2px 5px !important; white-space: nowrap; }
+      .excl-ico { cursor: pointer; color: #337ab7; } .excl-on { color: #a94442; }
+      tr.row-excl td { opacity: .35; } tr.row-excl td:first-child { opacity: 1; }
       .qc-cell h5 { margin: 2px 0; font-weight: 600; }
       .qc-cell { margin-bottom: 4px; }")),
     uiOutput("pipeline_status_data"),
@@ -39,19 +50,21 @@ tab_data <- function() {
       # ---- right: 2 x 2 QC grid + data inspection ----
       column(9, tabsetPanel(id = "data_tabs", selected = "Expression data",
         tabPanel("Expression data", br(), uiOutput("data_status"),
-                 helpText("Double-click a cell to edit it. Click a column header to rename the column (Enter to confirm)."),
+                 helpText("Double-click a cell to edit it. Click a column header to rename the column (Enter to confirm). ",
+                          "Click the eye icon at the start of a row to hide that gene from the analysis (e.g. rRNA, mitochondrial or spike-in genes); use the search box to find them."),
+                 uiOutput("excl_gene_ui"),
                  DT::DTOutput("expr_dt")),
         tabPanel("Sample info (with Group)", br(),
                  helpText("Double-click a cell to fix a value; click a header to rename the column. ",
                           "Samples are matched to the expression columns by name."),
                  wellPanel(style = "padding:10px;",
                    h5("Remove samples from the analysis"),
+                   helpText(icon("eye"), " Click the eye icon at the start of a row of the table below to remove that sample; ",
+                            "it turns into a crossed-out eye and the row fades. Click it again to restore the sample. ",
+                            "Use the search box of the table to find samples."),
                    helpText("Removed samples are ignored by every tab (filter, normalization, imputation, SVA, DE, heatmap, ...). ",
                             "Changing the list resets the filter, normalization, imputation and the analysis results."),
-                   fluidRow(column(7, uiOutput("excl_pick_ui")),
-                            column(5, actionButton("excl_add", "Remove from analysis", class = "btn-warning btn-sm"),
-                                      actionButton("excl_restore", "Restore", class = "btn-sm"),
-                                      actionButton("excl_restore_all", "Restore all", class = "btn-sm"))),
+                   actionButton("excl_restore_all", "Restore all samples", class = "btn-sm"),
                    uiOutput("excl_status")),
                  DT::DTOutput("meta_dt"), br(), h5("Groups"), tableOutput("group_counts")),
         tabPanel("QC plots", br(), uiOutput("qc_grid_ui")),

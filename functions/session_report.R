@@ -33,7 +33,7 @@ build_methods_report <- function(info, inputs = list(), versions = pkg_versions(
   add("Generated: ", info$time %||% format(Sys.time(), "%Y-%m-%d %H:%M:%S")); add("")
   add("## Data")
   line("Input type", info$mode); line("Organism", info$organism)
-  line("Samples", info$n_samples); line("Excluded samples", info$excluded); line("Genes before filtering", info$n_genes_raw)
+  line("Samples", info$n_samples); line("Excluded samples", info$excluded); line("Genes before filtering", info$n_genes_raw); line("Hidden genes", info$hidden)
   add(""); add("## Processing")
   line("Filtering", info$filter); line("Normalization", info$norm)
   line("Outlier detection", info$outlier); line("Surrogate variables / batch", info$sv)

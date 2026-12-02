@@ -11,7 +11,7 @@ report_info <- function() {
     organism = safe(ORGANISMS[[input$organism]]$label),
     n_samples = safe(ncol(final_expr())),
     excluded = safe({ e <- excluded(); if (length(e)) paste0(length(e), " (", paste(e, collapse = ", "), ")") else NULL }),
-    n_genes_raw = safe(nrow(counts_base())),
+    n_genes_raw = safe(nrow(counts_base())), hidden = safe(if (length(excl_gene())) length(excl_gene())),
     filter = fm, norm = safe(norm_label()),
     outlier = safe(sprintf("top %s variable genes, robust Mahalanobis (MCD), chi-square cut-off", pca_n())),
     design = safe(if (length(input$de_covs)) paste("group +", paste(input$de_covs, collapse = " + ")) else "group"),
