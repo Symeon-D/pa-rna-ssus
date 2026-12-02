@@ -2,7 +2,7 @@
 # Salmon folder ingestion (Phase 1)
 #   <root>/<sample>/quant.sf   (+ optional aux_info/meta_info.json, lib_format_counts.json, cmd_info.json,
 #                                libParams/flenDist.txt, logs/salmon_quant.log, quant.genes.sf)
-# Entry points: unzip_salmon() for an uploaded zip, read_salmon_dir() for a folder.
+# Entry points: unzip_salmon() for an uploaded zip, read_salmon_dir() for the extracted folder.
 # Needs the Bioconductor package 'tximport'.
 # ==========================================================
 
@@ -91,6 +91,53 @@ tx2gene_from_orgdb <- function(tx_ids, organism) {
   data.frame(TXNAME = map$ENSEMBLTRANS, GENEID = map$ENSEMBL, stringsAsFactors = FALSE)
 }
 
+# ---- GENCODE annotation (transcript -> gene id -> gene symbol) ----
+# url of the comprehensive annotation of a release: mouse "M39", human "49"
+gencode_url <- function(organism, release) {
+  rel <- sub("^v", "", trimws(release))
+  if (!organism %in% c("human", "mouse")) stop("GENCODE annotation is available for human and mouse only.")
+  if (!grepl("^M?[0-9]+$", rel)) stop("The GENCODE release must look like 49 (human) or M39 (mouse).")
+  if (organism == "mouse" && !startsWith(rel, "M")) rel <- paste0("M", rel)
+  sprintf("https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_%s/release_%s/gencode.v%s.annotation.gtf.gz",
+          if (organism == "human") "human" else "mouse", rel, rel)
+}
+
+# transcript lines of a GENCODE gtf(.gz) -> data frame TXNAME / GENEID / SYMBOL (read in chunks, small memory)
+parse_gencode_gtf <- function(path) {
+  con <- if (grepl("\\.gz$", path)) gzfile(path, "rt") else file(path, "rt"); on.exit(close(con))
+  out <- list()
+  repeat {
+    x <- readLines(con, n = 200000, warn = FALSE)
+    if (!length(x)) break
+    x <- x[!startsWith(x, "#") & grepl("\ttranscript\t", x, fixed = TRUE)]
+    if (!length(x)) next
+    at <- sub("^([^\t]*\t){8}", "", x)
+    get <- function(key) { has <- grepl(paste0(key, ' "'), at, fixed = TRUE)
+                           ifelse(has, sub(paste0('.*', key, ' "([^"]+)".*'), "\\1", at), NA_character_) }
+    out[[length(out) + 1]] <- data.frame(TXNAME = get("transcript_id"), GENEID = get("gene_id"), SYMBOL = get("gene_name"),
+                                         stringsAsFactors = FALSE)
+  }
+  d <- unique(do.call(rbind, out))
+  if (is.null(d) || !nrow(d)) stop("No transcript lines found in the annotation file.")
+  d
+}
+
+# downloads (once, then cached) and parses the annotation of a GENCODE release
+gencode_tx2gene <- function(organism, release, cache_dir = tools::R_user_dir("parnassus", "cache"), url = NULL) {
+  release <- sub("^v", "", trimws(release))
+  rds <- file.path(cache_dir, sprintf("gencode_%s_%s.rds", organism, release))
+  if (file.exists(rds)) return(readRDS(rds))
+  url <- url %||% gencode_url(organism, release)
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  gtf <- tempfile(fileext = ".gtf.gz"); on.exit(unlink(gtf), add = TRUE)
+  op <- options(timeout = max(900, getOption("timeout"))); on.exit(options(op), add = TRUE)
+  ok <- tryCatch({ utils::download.file(url, gtf, mode = "wb", quiet = TRUE); TRUE },
+                 error = function(e) stop("Could not download ", url, " (", conditionMessage(e), "). Check the release number and the internet connection."))
+  d <- parse_gencode_gtf(gtf)
+  saveRDS(d, rds)
+  d
+}
+
 # gene-level counts straight from quant.genes.sf files (Salmon run with -g), no tximport needed
 read_salmon_genes_sf <- function(files) {
   gf <- file.path(dirname(files), "quant.genes.sf")
@@ -105,21 +152,31 @@ read_salmon_genes_sf <- function(files) {
 }
 
 # main reader. tx2gene (optional data frame, 2 columns: transcript, gene) has priority over quant.genes.sf, which has priority over the OrgDb.
-read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript")) {
+read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL) {
   level <- match.arg(level)
   files <- find_salmon_files(dir)
   qc <- read_salmon_qc(files)
   if (!requireNamespace("tximport", quietly = TRUE)) stop("The 'tximport' package is not installed.")
   first_ids <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, nrows = 300)$Name
   ens <- mean(grepl("^ENS[A-Z]*T[0-9]+\\.[0-9]+$", first_ids)) > 0.5      # only Ensembl versions are stripped (worm ids contain dots)
-  src <- NULL
+  src <- NULL; symbol_map <- NULL
+  strip <- function(x) if (ens) sub("\\.[0-9]+$", "", x) else x
+  if (!is.null(annot) && is.null(tx2gene) && level == "gene") {            # GENCODE (or any table with TXNAME, GENEID, SYMBOL)
+    all_ids <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, colClasses = c(Name = "character", rep("NULL", 4)))$Name
+    hit <- mean(strip(all_ids) %in% strip(annot$TXNAME))
+    if (hit < 0.5) stop(sprintf("Only %.0f%% of the Salmon transcripts are in the annotation: the release does not match the index used for quantification.", 100 * hit))
+    tx2gene <- data.frame(TXNAME = annot$TXNAME, GENEID = sub("\\.[0-9]+(_PAR_Y)?$", "\\1", annot$GENEID), stringsAsFactors = FALSE)
+    sm <- unique(data.frame(g = tx2gene$GENEID, s = annot$SYMBOL, stringsAsFactors = FALSE)); sm <- sm[!is.na(sm$s) & !duplicated(sm$g), ]
+    symbol_map <- setNames(sm$s, sm$g)
+    gc_note <- sprintf("GENCODE annotation (%.0f%% of transcripts annotated)", 100 * hit)
+  }
   if (level == "transcript") {
     txi <- tximport::tximport(files, type = "salmon", txOut = TRUE, ignoreTxVersion = ens)
     src <- "transcript level"
   } else if (!is.null(tx2gene)) {
     tx2gene <- as.data.frame(tx2gene)[, 1:2]; names(tx2gene) <- c("TXNAME", "GENEID")
     txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene, ignoreTxVersion = ens)
-    src <- "uploaded tx2gene"
+    src <- if (!is.null(symbol_map)) gc_note else "uploaded tx2gene"
   } else if (!is.null(gs <- read_salmon_genes_sf(files))) {
     txi <- gs; src <- "quant.genes.sf"
   } else {
@@ -132,7 +189,7 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
   # draft sample sheet: user fills in Condition / Batch ... in the Sample info table
   draft <- qc[, c("Sample", intersect(c("MappingRate", "ReadsProcessed", "LibraryType", "SalmonVersion"), names(qc))), drop = FALSE]
   draft <- cbind(draft[, "Sample", drop = FALSE], Condition = "unassigned", draft[, -1, drop = FALSE])
-  list(counts = counts, abundance = txi$abundance, length = txi$length, qc = qc, meta = draft,
+  list(counts = counts, abundance = txi$abundance, length = txi$length, qc = qc, meta = draft, symbol_map = symbol_map,
        id_name = if (level == "gene") "Gene" else "Transcript",
        note = sprintf("Salmon: %d samples, %d %s (%s)", ncol(counts), nrow(counts),
                       if (level == "gene") "genes" else "transcripts", src),

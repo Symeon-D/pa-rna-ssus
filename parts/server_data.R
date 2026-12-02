@@ -1,11 +1,11 @@
 # ======================= 1. DATA & QC =======================
-COUNT_MODES <- c("counts", "featurecounts", "star", "salmon_zip", "salmon_dir")
+COUNT_MODES <- c("counts", "featurecounts", "star", "salmon_zip")
 in_mode <- reactive(input$input_mode %||% "counts")
 count_mode <- reactive(in_mode() %in% COUNT_MODES)          # raw counts available (QC on counts, DE on counts later)
 
 demo_on <- reactiveVal(FALSE)
 demo_cache <- reactive(make_demo_counts())
-observeEvent(input$load_demo, demo_on(TRUE))
+observeEvent(input$load_demo, { demo_on(TRUE); updateSelectInput(session, "input_mode", selected = "counts") })   # the demo is a count table: switch the input type so every option fits
 observeEvent(input$expr_file, demo_on(FALSE), ignoreInit = TRUE)
 observeEvent(input$star_files, demo_on(FALSE), ignoreInit = TRUE)
 observeEvent(input$salmon_zip, demo_on(FALSE), ignoreInit = TRUE)
@@ -39,14 +39,25 @@ output$input_ui <- renderUI({
                 accept = ".zip", width = "100%"),
       helpText("Tip: leave out aux_info/bootstrap when zipping to keep the file small."),
       salmon_opts_ui()),
-    salmon_dir = tagList(
-      textInput("salmon_path", "Folder with the sample sub-folders", "", width = "100%"),
-      salmon_opts_ui()))
+    NULL)
 })
-salmon_opts_ui <- function() tagList(
+salmon_opts_ui <- function() {
+  gc <- ORGANISMS[[isolate(input$organism) %||% "mouse"]]$gencode
+  tagList(
   radioButtons("salmon_level", "Summarise to", c("Genes" = "gene", "Transcripts" = "transcript"), inline = TRUE),
-  fileInput("tx2gene_file", "Transcript-to-gene table (optional: 2 columns)", width = "100%"),
+  selectInput("salmon_annot", "Gene annotation", c("GENCODE release (downloaded once, then cached)" = "gencode",
+                                                  "OrgDb of the organism (Ensembl ids)" = "orgdb"),
+              selected = if (is.na(gc %||% NA)) "orgdb" else "gencode"),
+  conditionalPanel("input.salmon_annot == 'gencode'",
+    textInput("gencode_release", "GENCODE release (human e.g. 49, mouse e.g. M39)", gc %||% "")),
+  fileInput("tx2gene_file", "Transcript-to-gene table (optional, overrides the annotation)", width = "100%"),
   actionButton("salmon_go", "(Re)read Salmon files", class = "btn-primary btn-sm"))
+}
+observeEvent(input$organism, {
+  gc <- ORGANISMS[[input$organism]]$gencode
+  updateSelectInput(session, "salmon_annot", selected = if (is.na(gc %||% NA)) "orgdb" else "gencode")
+  if (!is.na(gc %||% NA)) updateTextInput(session, "gencode_release", value = gc)
+}, ignoreInit = TRUE)
 
 output$log2_ui <- renderUI({
   switch(in_mode(),
@@ -76,7 +87,7 @@ read_fail <- function(what, msg) {
   req(FALSE)       # stop quietly - the app stays responsive
 }
 
-# ---------------- Salmon (zip or local folder) ----------------
+# ---------------- Salmon (zip of the sample folders) ----------------
 salmon_res <- reactiveVal(NULL)
 salmon_root <- reactiveVal(NULL)
 session$onSessionEnded(function() { r <- isolate(salmon_root()); if (!is.null(r) && grepl("^salmon_", basename(r))) unlink(r, recursive = TRUE) })
@@ -85,8 +96,15 @@ salmon_read <- function(dir) {
   t2g <- NULL
   if (!is.null(input$tx2gene_file)) t2g <- tryCatch(read_tx2gene(input$tx2gene_file$datapath, input$tx2gene_file$name), error = function(e) e)
   if (inherits(t2g, "error")) return(showNotification(paste("tx2gene table:", conditionMessage(t2g)), type = "error", duration = NULL))
-  withProgress(message = "Reading Salmon files...", value = 0.5, {
-    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene"),
+  withProgress(message = "Reading Salmon files...", value = 0.3, {
+    annot <- NULL
+    if (is.null(t2g) && identical(input$salmon_annot, "gencode") && (input$salmon_level %||% "gene") == "gene") {
+      setProgress(detail = "GENCODE annotation (first use: download of ~50 MB)")
+      annot <- tryCatch(gencode_tx2gene(input$organism, input$gencode_release %||% ""), error = function(e) e)
+      if (inherits(annot, "error")) return(showNotification(paste("GENCODE:", conditionMessage(annot)), type = "error", duration = NULL))
+    }
+    setProgress(value = 0.6, detail = "tximport")
+    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene", annot = annot),
                   error = function(e) e)
   })
   if (inherits(r, "error")) { salmon_res(NULL); return(showNotification(paste("Salmon:", conditionMessage(r)), type = "error", duration = NULL)) }
@@ -102,17 +120,13 @@ observeEvent(input$salmon_zip, {
   salmon_root(td); salmon_read(td)
 })
 observeEvent(input$salmon_go, {
-  if (in_mode() == "salmon_dir") {
-    pth <- trimws(input$salmon_path %||% "")
-    if (!nzchar(pth) || !dir.exists(pth)) return(showNotification("Please enter an existing folder.", type = "warning"))
-    salmon_root(pth); salmon_read(pth)
-  } else if (!is.null(salmon_root())) salmon_read(salmon_root())
+  if (!is.null(salmon_root())) salmon_read(salmon_root())
   else showNotification("Upload the zip file first.", type = "warning")
 })
 observeEvent(input$input_mode, { salmon_res(NULL) }, ignoreInit = TRUE)
 
 # ---------------- counts (raw, genes x samples) ----------------
-counts_base <- reactive({
+counts_read <- reactive({
   md <- in_mode()
   if (!(md %in% COUNT_MODES)) return(NULL)
   if (demo_on()) { det_fmt("demo data (simulated counts)"); id_label("Gene"); return(demo_cache()$counts) }
@@ -138,33 +152,55 @@ counts_base <- reactive({
   w <- check_counts(m)
   if (length(w)) showNotification(paste(w, collapse = " "), type = "warning", duration = 15)
   if (isTRUE(input$to_symbol)) {
-    sym <- tryCatch(id_to_symbol(rownames(m), input$organism), error = function(e) {
+    sym <- tryCatch(ids_to_symbol(rownames(m), input$organism, r$symbol_map), error = function(e) {
       showNotification(paste("Gene symbols:", conditionMessage(e)), type = "warning"); rownames(m) })
     m <- aggregate_counts(m, sym)
   }
   m
 })
 
+# expression column names -> sample names of the sample sheet (generic rules, see functions/sample_match.R)
+col_match <- reactive({
+  m <- tryCatch(if (in_mode() == "norm") norm_read() else counts_read(), error = function(e) NULL)
+  d <- tryCatch(meta_raw(), error = function(e) NULL)
+  if (is.null(m) || is.null(d)) return(NULL)
+  match_sample_names(colnames(m), d, prefer = input$sample_col)
+})
+# the sample sheet column that matched best becomes the sample-name column
+observeEvent(col_match(), {
+  b <- col_match()$by
+  if (!is.null(b) && !is.na(b) && !identical(b, isolate(input$sample_col))) updateSelectInput(session, "sample_col", selected = b)
+})
+rename_cols <- function(m) {
+  cm <- col_match(); if (is.null(cm) || cm$n == 0) return(m)
+  nn <- cm$map[colnames(m)]; ok <- !is.na(nn)
+  colnames(m)[ok] <- unname(nn[ok]); m
+}
+counts_base <- reactive({
+  m <- counts_read(); if (is.null(m)) return(NULL)
+  rename_cols(m)
+})
+
 # the matrix every downstream tab sees: log2-CPM of the counts (until the filtering / normalization step exists)
+norm_read <- reactive({
+  if (demo_on()) { det_fmt("demo data (simulated, log2 CPM)"); id_label("Gene"); return(counts_to_logcpm(demo_cache()$counts)) }
+  req(input$expr_file); req(input$gene_col); req(nzchar(input$gene_col))
+  d <- count_df()
+  x <- tryCatch(table_to_counts(d, as.integer(input$gene_col)), error = function(e) e)
+  if (inherits(x, "error")) read_fail("table", conditionMessage(x))
+  det_fmt("pre-normalised table"); id_label(names(d)[as.integer(input$gene_col)])
+  m <- x$counts
+  if (isTRUE(input$log2)) m <- log2(m + 1)
+  m
+})
 expr_base <- reactive({
-  md <- in_mode()
-  if (md == "norm") {
-    if (demo_on()) { det_fmt("demo data (simulated, log2 CPM)"); id_label("Gene"); return(counts_to_logcpm(demo_cache()$counts)) }
-    req(input$expr_file); req(input$gene_col); req(nzchar(input$gene_col))
-    d <- count_df()
-    x <- tryCatch(table_to_counts(d, as.integer(input$gene_col)), error = function(e) e)
-    if (inherits(x, "error")) read_fail("table", conditionMessage(x))
-    det_fmt("pre-normalised table"); id_label(names(d)[as.integer(input$gene_col)])
-    m <- x$counts
-    if (isTRUE(input$log2)) m <- log2(m + 1)
-    return(m)
-  }
+  if (in_mode() == "norm") return(rename_cols(norm_read()))
   counts_to_logcpm(counts_base())
 })
 
 meta_base <- reactive({
   if (demo_on()) return(demo_cache()$meta)
-  if (is.null(input$meta_file) && in_mode() %in% c("salmon_zip", "salmon_dir") && !is.null(salmon_res())) return(salmon_res()$meta)
+  if (is.null(input$meta_file) && in_mode() == "salmon_zip" && !is.null(salmon_res())) return(salmon_res()$meta)
   req(input$meta_file)
   d <- tryCatch(read_table_any(input$meta_file$datapath, input$meta_file$name), error = function(e) e)
   if (inherits(d, "error")) read_fail("sample info file", conditionMessage(d))
@@ -250,6 +286,12 @@ output$data_status <- renderUI({
                    length(unique(sample_meta()[common(), "Group"])),
                    ".")),
     helpText("The table shows log2 CPM values computed from the counts (raw counts are used for the QC plots)."),
+    { cm <- col_match()
+      if (!is.null(cm) && cm$n > 0) {
+        was <- names(cm$map)[!is.na(cm$map)]; chg <- was[was != cm$map[was]]
+        tags$p(style = "color:#31708f;", sprintf("Sample matching: %d of %d expression columns matched to the sample sheet column '%s'.", cm$n, length(cm$map), cm$by),
+               if (length(chg)) paste0(" Renamed, e.g. ", paste0(head(chg, 2), " \u2192 ", head(cm$map[chg], 2), collapse = "; "), "."))
+      } },
     lapply(salmon_res()$warnings, function(w) div(class = "alert alert-warning", style = "padding:6px; font-size:12px;", w)),
     if (length(setdiff(colnames(m), rownames(sample_meta()))))
       tags$p(style = "color:#a94442;", "Not in sample info: ",
@@ -447,7 +489,7 @@ output$qc_grid_ui <- renderUI({
     fluidRow(column(6, cq("Count distribution (log2 CPM)", "dens")),
              column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca"))),
     fluidRow(column(6, cq("Sample correlation (log2 CPM)", "cor")), column(6, cq("Mean-variance of the counts", "mv"))),
-    if (!is.null(salmon_res()) && in_mode() %in% c("salmon_zip", "salmon_dir")) tagList(
+    if (!is.null(salmon_res()) && in_mode() == "salmon_zip") tagList(
       hr(), h4("Salmon QC"),
       fluidRow(column(6, cq("Mapping rate", "smap")), column(6, cq("Fragment length distribution", "sfld"))),
       div(style = "overflow-x:auto;", tableOutput("salmon_qc_tbl"))),
@@ -572,7 +614,7 @@ observeEvent(input$out_remove, {
 observeEvent(list(input$expr_file, input$star_files, salmon_res(), input$meta_file, input$load_demo), ignoreInit = TRUE, {
   have_expr <- !is.null(input$expr_file) || !is.null(input$star_files) || !is.null(salmon_res())
   both <- demo_on() || (have_expr && (!is.null(input$meta_file) || !is.null(salmon_res())))
-  sel <- if (both) "QC plots" else if (!is.null(input$meta_file)) "Sample info (with Group)" else "Expression data"
+  sel <- if (!both && !is.null(input$meta_file)) "Sample info (with Group)" else "Expression data"
   updateTabsetPanel(session, "data_tabs", selected = sel)
 })
 

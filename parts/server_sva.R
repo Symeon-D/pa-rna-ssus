@@ -104,28 +104,45 @@ observeEvent(input$sva_run, {
   md <- sva_meta(); d <- data.frame(row.names = rownames(md))
   for (p in c(prot, adj)) { x <- md[[p]]; d[[p]] <- if (is.numeric(x) && length(unique(x)) > 5) as.numeric(x) else factor(x) }
   nsv <- input$sva_nsv; if (is.null(nsv) || is.na(nsv)) nsv <- NULL
-  done <- function(res) {
-    sva_res(res)
-    if (res$n_used == 0) showNotification(sprintf("No surrogate variables detected (estimate = %d, n = 0).", res$n_est), type = "message", duration = 10)
-  }
   eng <- input$sva_engine %||% "sva"
-  if (eng == "sva") {
-    start_job("Surrogate variable analysis", "run_sva", list(sva_m(), d, prot, adj, input$sva_method %||% "leek", nsv), on_done = done)
-  } else {          # counts based: svaseq / RUVSeq on the filtered raw counts
-    cnt <- cnt_input()[, colnames(sva_m()), drop = FALSE]
-    start_job(paste("Surrogate variable analysis:", eng), "run_sv_counts",
-              list(eng, cnt, d, prot, adj, input$sva_method %||% "leek", nsv, input$ruv_nctrl %||% 1000), on_done = done)
+  methods <- input$sva_method %||% "leek"; if (!length(methods)) methods <- "leek"
+  if (!eng %in% c("sva", "svaseq")) methods <- methods[1]            # RUV has no estimator choice: a single run
+  m0 <- sva_m(); nctrl <- input$ruv_nctrl %||% 1000
+  cnt <- if (eng == "sva") NULL else cnt_input()[, colnames(m0), drop = FALSE]
+  acc <- list()
+  # the estimators run one after the other (one background job at a time); the results are merged at the end
+  finish <- function() {
+    res <- if (length(acc) == 1) acc[[1]] else {
+      sv <- do.call(cbind, lapply(names(acc), function(k) { x <- acc[[k]]$sv
+        if (is.null(x) || !ncol(x)) NULL else stats::setNames(x, paste0(colnames(x), "_", k)) }))
+      list(sv = sv, n_used = sum(vapply(acc, function(a) as.numeric(a$n_used), numeric(1))), n_est = NA_integer_,
+           per = lapply(acc, function(a) c(estimated = a$n_est, computed = a$n_used)))
+    }
+    sva_res(res)
+    if (res$n_used == 0) showNotification("No surrogate variables detected, so there is nothing to carry forward.", type = "message", duration = 10)
   }
+  run_one <- function(i) {
+    meth <- methods[i]
+    nxt <- function(res) { acc[[meth]] <<- res; if (i < length(methods)) run_one(i + 1) else finish() }
+    if (eng == "sva")
+      start_job(paste0("Surrogate variable analysis (", meth, ")"), "run_sva", list(m0, d, prot, adj, meth, nsv), on_done = nxt)
+    else
+      start_job(paste0("Surrogate variable analysis: ", eng, if (length(methods) > 1) paste0(" (", meth, ")")), "run_sv_counts",
+                list(eng, cnt, d, prot, adj, meth, nsv, nctrl), on_done = nxt)
+  }
+  run_one(1)
 })
 sva_assoc <- reactive({ r <- sva_res(); req(r$sv); sv_associations(r$sv, sva_meta(), sva_types()) })
 sva_assoc_h <- function() { r <- sva_res(); n <- if (is.null(r$sv)) 1 else ncol(r$sv); max(320, 62 * n + 170) }   # px, grows with the SVs
 output$sva_result_ui <- renderUI({
   r <- sva_res(); validate(need(!is.null(r), "Press 'Run SVA'."))
-  if (r$n_used == 0) return(div(class = "alert alert-info", sprintf("No surrogate variables detected (the %s estimate is %d), so there is nothing to carry forward.", input$sva_method %||% "leek", r$n_est)))
+  est_txt <- if (!is.null(r$per)) paste(vapply(names(r$per), function(k) sprintf("%s: estimated %d, computed %d", k, r$per[[k]][["estimated"]], r$per[[k]][["computed"]]), ""), collapse = "; ")
+             else sprintf("Estimated %d SV(s); %d computed.", r$n_est, r$n_used)
+  if (r$n_used == 0) return(div(class = "alert alert-info", paste("No surrogate variables detected (", est_txt, "), so there is nothing to carry forward.")))
   a <- sva_assoc()$table; gv <- input$group_vars %||% character(0)
   bad <- unique(a$SV[a$Variable %in% gv & a$sig %in% c("*", "**", "***")])
   tagList(
-    helpText(sprintf("Estimated %d SV(s); %d computed.", r$n_est, r$n_used)),
+    helpText(est_txt, if (!is.null(r$per)) " Each estimator's SVs are suffixed with its name (SV1_leek, SV1_be ...); the table below lists them one after the other."),
     if (length(bad)) div(class = "alert alert-warning", style = "padding:8px;",
       sprintf("%s is associated with a grouping variable: it may be absorbing real biology - check before including it.", paste(bad, collapse = ", "))),
     plotOutput("sva_assoc_plot", height = "auto"), downloadButton("dl_sva_assoc", "PNG"),
@@ -177,7 +194,7 @@ observeEvent(input$sva_post_run, {
     if (is.null(sv) && !length(known)) return(showNotification("Carry at least one SV (previous tab) or tick a covariate to remove.", type = "warning"))
     md2 <- if (!is.null(sv)) cbind(md, sv[rownames(md), , drop = FALSE]) else md
     covs <- c(known, if (!is.null(sv)) colnames(sv))
-    corrected <- correct_for_covariates(m, md2, covs, md$Group); m_after <- m; sv_after <- sv
+    corrected <- correct_for_covariates(m, md2, covs, md$Group); m_after <- corrected; sv_after <- NULL   # the removal is done in the data itself
   }
   post_res(list(corrected = corrected, covs = covs)); vp_post(NULL)
   v <- vp_vars()
@@ -225,9 +242,9 @@ output$sva_vp_cmp_ui <- renderUI({
           h5("Median / mean variance explained (%)"), tableOutput("sva_cmp_tbl"))
 })
 output$sva_vp_before <- renderPlot(plot_varpart(vp_pre()$vp, "Before correction"), res = 100)
-output$sva_vp_after <- renderPlot(plot_varpart(vp_post()$vp, "After correction (SVs as fixed terms)"), res = 100)
+output$sva_vp_after <- renderPlot(plot_varpart(vp_post()$vp, "After correction"), res = 100)
 dl_plot("dl_sva_vp_before", function() plot_varpart(vp_pre()$vp, "Before correction"), "variance_partitioning_before.png", 8, 6)
-dl_plot("dl_sva_vp_after", function() plot_varpart(vp_post()$vp, "After correction (SVs as fixed terms)"), "variance_partitioning_after.png", 8, 6)
+dl_plot("dl_sva_vp_after", function() plot_varpart(vp_post()$vp, "After correction"), "variance_partitioning_after.png", 8, 6)
 output$sva_cmp_tbl <- renderTable({
   req(vp_pre(), vp_post())
   merge(vp_pre()$summary, vp_post()$summary, by = "Variable", all = TRUE, suffixes = c("_Before", "_After"))

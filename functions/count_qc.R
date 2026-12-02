@@ -33,7 +33,7 @@ qc_count_density <- function(counts, groups = NULL, colors = NULL) {
   lc <- log2(t(t(counts) / pmax(colSums(counts), 1)) * 1e6 + 1)
   long <- data.frame(Sample = rep(colnames(lc), each = nrow(lc)), v = as.vector(lc), stringsAsFactors = FALSE)
   long$Group <- if (is.null(groups)) "all" else unname(groups[long$Sample])
-  .qc_fill(ggplot2::ggplot(long, ggplot2::aes(v, group = Sample, colour = Group)) + ggplot2::geom_density(linewidth = 0.5) +
+  .qc_fill(ggplot2::ggplot(long, ggplot2::aes(v, group = Sample, colour = Group)) + ggplot2::geom_density(linewidth = 0.5, key_glyph = "path") +
              ggplot2::labs(x = "log2(CPM + 1)", y = "Density") + ggplot2::theme_bw(), colors, "colour")
 }
 

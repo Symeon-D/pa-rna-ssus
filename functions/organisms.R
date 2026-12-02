@@ -3,10 +3,10 @@
 # One place that knows every supported species; later phases (ORA / GSEA / rrvgo) will read from it too.
 # ==========================================================
 ORGANISMS <- list(
-  human = list(label = "Homo sapiens (human)",     orgdb = "org.Hs.eg.db", gprofiler = "hsapiens",     kegg = "hsa", genecodis = "Homo sapiens", taxid = 9606),
-  mouse = list(label = "Mus musculus (mouse)",     orgdb = "org.Mm.eg.db", gprofiler = "mmusculus",    kegg = "mmu", genecodis = "Mus musculus", taxid = 10090),
-  rat   = list(label = "Rattus norvegicus (rat)",  orgdb = "org.Rn.eg.db", gprofiler = "rnorvegicus",  kegg = "rno", genecodis = "Rattus norvegicus", taxid = 10116),
-  worm  = list(label = "Caenorhabditis elegans",   orgdb = "org.Ce.eg.db", gprofiler = "celegans",     kegg = "cel", genecodis = "Caenorhabditis elegans", taxid = 6239)
+  human = list(label = "Homo sapiens (human)",     orgdb = "org.Hs.eg.db", gprofiler = "hsapiens",     kegg = "hsa", genecodis = "Homo sapiens", taxid = 9606,  gencode = "49"),
+  mouse = list(label = "Mus musculus (mouse)",     orgdb = "org.Mm.eg.db", gprofiler = "mmusculus",    kegg = "mmu", genecodis = "Mus musculus", taxid = 10090, gencode = "M39"),
+  rat   = list(label = "Rattus norvegicus (rat)",  orgdb = "org.Rn.eg.db", gprofiler = "rnorvegicus",  kegg = "rno", genecodis = "Rattus norvegicus", taxid = 10116, gencode = NA),
+  worm  = list(label = "Caenorhabditis elegans",   orgdb = "org.Ce.eg.db", gprofiler = "celegans",     kegg = "cel", genecodis = "Caenorhabditis elegans", taxid = 6239,  gencode = NA)
 )
 
 organism_choices <- function() setNames(names(ORGANISMS), vapply(ORGANISMS, function(o) o$label, character(1)))
@@ -60,3 +60,11 @@ orgdb_to_key <- function(orgdb) { for (k in names(ORGANISMS)) if (identical(ORGA
 id_keytype <- function(type) switch(type, ENTREZ = "ENTREZID", ENTREZID = "ENTREZID", ENSEMBL = "ENSEMBL", "SYMBOL")
 # Ensembl ids lose their version (ENSG0000001.5 -> ENSG0000001); other ids are returned unchanged
 strip_ids <- function(x, type) if (identical(type, "ENSEMBL")) sub("\\.[0-9]+$", "", x) else x
+
+# ids -> symbols: a ready-made map (names = ids, e.g. from GENCODE) first, the OrgDb for the ids it does not know
+ids_to_symbol <- function(ids, organism, map = NULL) {
+  ids <- as.character(ids); out <- ids; done <- rep(FALSE, length(ids))
+  if (!is.null(map) && length(map)) { sym <- unname(map[strip_ids(ids, "ENSEMBL")]); done <- !is.na(sym); out[done] <- sym[done] }
+  if (any(!done)) out[!done] <- tryCatch(id_to_symbol(ids[!done], organism), error = function(e) ids[!done])
+  out
+}

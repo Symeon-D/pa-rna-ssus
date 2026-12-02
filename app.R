@@ -1,6 +1,6 @@
 # ==========================================================
 # Pa-RNA-ssus
-#   1 Data & QC | 2 Filter & normalize | 3 Batch & SVA |
+#   1 Data | 2 QC, filter & normalize | 3 Batch & SVA |
 #   4 Differential analysis (+ subsets) | 5 Heatmap | 6 Pathway enrichment
 # Folder layout: app.R, parts/ (UI + server pieces), functions/ (analysis functions)
 # NOTE: the folder must NOT be called R/ - Shiny would auto-source it before input/output exist.
@@ -25,7 +25,7 @@ library(callr)      # background jobs (Stop button)
 library(base64enc)  # 'Open in ORA-cle' links
 library(DT)         # editable data tables
 
-options(shiny.maxRequestSize = 200 * 1024^2)
+options(shiny.maxRequestSize = Inf)
 
 # All analysis functions (yours + helpers) are loaded into the global environment
 for (f in sort(list.files("functions", pattern = "\\.R$", full.names = TRUE))) source(f)
@@ -114,7 +114,6 @@ ui <- navbarPage(
                   "border:1px solid #ccc; border-radius:6px; padding:6px 10px;",
                   "box-shadow:0 2px 6px rgba(0,0,0,.2); max-width:420px;"),
     uiOutput("job_status", inline = TRUE),
-    downloadButton("dl_report", "Report", class = "btn-default btn-xs", style = "margin-left:8px;"),
     actionButton("stop_proc", "Stop process", icon = icon("stop"), class = "btn-danger btn-xs",
                  style = "margin-left:8px;"))
 )
@@ -126,7 +125,7 @@ server <- function(input, output, session) {
     output[[i]] <- renderUI({ app_gen(); RT[[i]]$body })
   })
   for (f in c("server_jobs.R", "server_data.R", "server_norm.R", "server_sva.R",
-              "server_de.R", "server_heatmap.R", "server_ora.R", "server_gsea.R", "server_reset.R", "server_report.R"))
+              "server_de.R", "server_heatmap.R", "server_ora.R", "server_gsea.R", "server_reset.R"))
     source(file.path("parts", f), local = TRUE)
 }
 

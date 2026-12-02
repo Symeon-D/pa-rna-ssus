@@ -6,7 +6,7 @@ proj_root <- tryCatch(
   error = function(e) normalizePath(".", mustWork = TRUE)
 )
 src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
-for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R", "de_engines.R", "run_fgsea.R")) src(f)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R", "de_engines.R", "run_fgsea.R", "sample_match.R")) src(f)
 
 make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
   set.seed(1)
@@ -204,7 +204,8 @@ test_that("every DE engine returns the common result shape", {
   r <- run_de_engine("deseq2", log2(m + 1), des, cm2, counts = m)
   expect_equal(r$single_names, c("A vs B", "C vs B")); expect_s3_class(plot_dispersion(r), "ggplot")
   calls <- setNames(dt_matrix(r$dt)[, 1], rownames(r$dt)); expect_s3_class(plot_ma(r$tops[[1]], calls), "ggplot")
-  expect_error(run_de_engine("deseq2", log2(m + 1), des, cm, counts = m), "F-tests")
+  r3 <- run_de_engine("deseq2", log2(m + 1), des, cm, counts = m); chk(r3)       # joint F-test = likelihood-ratio test
+  expect_true(all(is.finite(r3$tops[["joint"]]$P.Value)))
   expect_error(run_de_engine("edger", log2(m + 1), des, cm2), "raw counts")
 })
 
@@ -234,4 +235,30 @@ test_that("methods report", {
                               versions = c(limma = "3.0"), session_text = "R x")
   expect_match(txt, "DESeq2"); expect_match(txt, "A vs B [|] 12"); expect_match(txt, "de_fc = 1.5"); expect_false(grepl("upload_file", txt))
   expect_match(build_methods_report(list()), "analysis report")
+})
+
+test_that("expression columns are matched to the sample sheet with generic rules", {
+  cols <- c("I01M_ZKRN260012271-1A_23GMM3LT3_L3", "I02M_ZKRN260012272-1A_23GMM3LT3_L3", "I10F_ZKRN260012275-1A_23GLJNLT3_L3", "other_col")
+  meta <- data.frame(sample = c("I01M", "I02M", "I10F"), genotype = c("WT", "WT", "Tau22"), group = c("A", "B", "A"), stringsAsFactors = FALSE)
+  mt <- match_sample_names(cols, meta)
+  expect_equal(mt$by, "sample"); expect_equal(mt$n, 3L)
+  expect_equal(unname(mt$map[1:3]), meta$sample); expect_true(is.na(mt$map[["other_col"]]))
+  # exact names, case and punctuation differences
+  expect_equal(unname(match_one_column(c("a_1", "B2"), c("A-1", "b2"))), c("A-1", "b2"))
+  # longest name wins; two columns claiming one sample stay unmatched
+  expect_equal(unname(match_one_column("S10_x", c("S1", "S10"))), "S10")
+  expect_true(all(is.na(match_one_column(c("S1_a", "S1_b"), c("S1", "S2")))))
+})
+
+test_that("GENCODE gtf parsing and symbol mapping", {
+  g <- tempfile(fileext = ".gtf")
+  writeLines(c("##header",
+    'chr1	HAVANA	gene	1	10	.	+	.	gene_id "ENSMUSG1.3"; gene_name "Abc";',
+    'chr1	HAVANA	transcript	1	10	.	+	.	gene_id "ENSMUSG1.3"; transcript_id "ENSMUST1.2"; gene_name "Abc";',
+    'chr1	HAVANA	transcript	1	10	.	+	.	gene_id "ENSMUSG2.1"; transcript_id "ENSMUST2.1";'), g)
+  d <- parse_gencode_gtf(g)
+  expect_equal(nrow(d), 2); expect_equal(d$TXNAME, c("ENSMUST1.2", "ENSMUST2.1")); expect_equal(d$SYMBOL[1], "Abc"); expect_true(is.na(d$SYMBOL[2]))
+  expect_match(gencode_url("mouse", "39"), "Gencode_mouse/release_M39/gencode.vM39.annotation.gtf.gz")
+  expect_match(gencode_url("human", "v49"), "Gencode_human/release_49/gencode.v49.annotation.gtf.gz")
+  expect_equal(ids_to_symbol(c("ENSMUSG1.3", "ENSMUSG9"), "mouse", map = c(ENSMUSG1 = "Abc"))[1], "Abc")
 })

@@ -1,5 +1,5 @@
 tab_norm <- function() {
-  tabPanel("2. Filter & normalize", sidebarLayout(
+  tabPanel("2. QC, filter & normalize", sidebarLayout(
     sidebarPanel(width = 3,
       uiOutput("norm_side_ui")),
     mainPanel(width = 9,

@@ -31,7 +31,7 @@ tab_sva <- function() {
                    column(4, uiOutput("sva_protect_ui")),
                    column(4, uiOutput("sva_engine_ui"),
                              conditionalPanel("input.sva_engine == 'sva' || input.sva_engine == 'svaseq' || typeof input.sva_engine === 'undefined'",
-                               radioButtons("sva_method", "Estimator for the number of SVs", c("leek", "be"), selected = "leek", inline = TRUE)),
+                               checkboxGroupInput("sva_method", "Estimator for the number of SVs (tick one or both)", c("leek", "be"), selected = "leek", inline = TRUE)),
                              numericInput("sva_nsv", "Number of SVs / factors k (blank = estimate; RUV default 2)", NA, min = 0, step = 1),
                              conditionalPanel("input.sva_engine == 'ruvg' || input.sva_engine == 'ruvs'",
                                numericInput("ruv_nctrl", "Negative-control genes (least DE)", 1000, min = 50, step = 100))),

@@ -1,5 +1,16 @@
 # Changelog
 
+## Revision after first use (unreleased, not yet run)
+- Tab 1 is only for upload and inspection; QC plots and outlier detection moved to tab 2 (QC, filter & normalize).
+- Salmon: GENCODE annotation (human / mouse, default release M39 for mouse) is downloaded once and cached; it gives the transcript-to-gene map
+  and the gene symbols (`functions/read_salmon.R`: `gencode_tx2gene`, `parse_gencode_gtf`). The local-folder input was removed.
+- Expression column names are matched to the sample sheet automatically (`functions/sample_match.R`), e.g. `I01M_ZKRN..._L3` -> `I01M`; the best matching sheet column becomes the sample-name column.
+- Demo data switches the input type to counts. Density legends of the count plots show lines instead of empty boxes.
+- SVA: both number-of-SV estimators can be ticked and run one after the other (SVs get the estimator as suffix).
+- Post-correction check: the 'after' variance partitioning now uses the corrected data (it used the uncorrected matrix, so the numbers did not change).
+- DE tab: test options per engine (limma eBayes / treat, edgeR QL F-test / glmTreat, none for DESeq2); trend shown disabled for voom, hidden for edgeR / DESeq2;
+  DESeq2 joint F-tests use the likelihood-ratio test; dispersion plot beside the table of significant genes; MA plot under each volcano with the same labels and buttons;
+  the model line shows only what the engine has. Report button removed for now.
 ## Hide genes and samples (ported from Pro-teus)
 - Eye icon at the start of every row of the *Expression data* table hides that gene (rRNA, mitochondrial, spike-ins ...): the raw counts lose the row, so library
   sizes, filtering, normalization and statistics never see it. Eye icon in *Sample info* removes / restores a sample (replaces the selection box).

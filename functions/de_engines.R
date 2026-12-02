@@ -5,7 +5,7 @@
 #   single_names, ftest_names, design, contrast_matrix, test, engine, correlation, weights, rank_stats (named t per contrast)
 # Engine specific extras: disp (dispersion info for the plot), fit/cfit (limma only).
 # ==========================================================
-DE_ENGINES <- c("limma-voom" = "voom", "edgeR quasi-likelihood" = "edger", "DESeq2 (Wald test)" = "deseq2")
+DE_ENGINES <- c("limma-voom" = "voom", "edgeR quasi-likelihood" = "edger", "DESeq2 (Wald; LRT for F-tests)" = "deseq2")
 
 # signed z score from a p value (used where an engine reports no t statistic)
 .z_from_p <- function(p, sgn) sgn * stats::qnorm(pmin(pmax(p, 1e-300), 1) / 2, lower.tail = FALSE)
@@ -94,14 +94,13 @@ run_edger_pipeline <- function(counts, design, contrast_matrix, norm_factors = N
                           common = y$common.dispersion)))
 }
 
-# ---------------- DESeq2 (Wald; the design is the same model matrix as for the other engines) ----------------
+# ---------------- DESeq2 (Wald for single contrasts, likelihood-ratio test for joint F-tests; same model matrix as the other engines) ----------------
 run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBayes", "treat"), fc = 1.2, lfc = 0,
                                 shrink = c("none", "ashr", "normal"), adjust.method = "BH", p.value = 0.05,
                                 progress = function(m) NULL) {
   test <- match.arg(test); shrink <- match.arg(shrink)
   if (!requireNamespace("DESeq2", quietly = TRUE)) stop("The 'DESeq2' package is not installed.")
-  cm <- contrast_matrix
-  if (length(attr(cm, "fsets"))) stop("F-tests over several contrasts are available with limma-voom or edgeR, not with the DESeq2 Wald test.")
+  cm <- contrast_matrix; fsets <- attr(cm, "fsets")
   cnt <- round(as.matrix(counts)[, rownames(design), drop = FALSE]); cnt <- cnt[rowSums(cnt) > 0, , drop = FALSE]
   dds <- DESeq2::DESeqDataSetFromMatrix(cnt, data.frame(dummy = rep(1, ncol(cnt)), row.names = colnames(cnt)), design = ~ 1)
   progress("DESeq")
@@ -123,10 +122,26 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
     st <- res$stat; st[is.na(st)] <- 0
     tops_single[[cn]] <- .top_df(rownames(res), lf, log2(res$baseMean + 1), st, p, q)
   }
+  # joint F-tests: likelihood-ratio test of the full model against the model with the tested contrasts set to zero
+  # (reduced model matrix = full matrix times a basis of {b : C'b = 0}); uses the dispersions of the full model, no second DESeq() run
+  ftests <- NULL
+  if (length(fsets)) {
+    progress("likelihood-ratio tests")
+    ftests <- lapply(fsets, function(cols) {
+      C <- as.matrix(cm[, cols, drop = FALSE]); q <- qr(C)
+      Z <- qr.Q(q, complete = TRUE)[, -seq_len(q$rank), drop = FALSE]
+      if (!ncol(Z)) stop("The F-test removes every coefficient of the model: add a covariate or use a smaller test.")
+      red <- design %*% Z; colnames(red) <- paste0("R", seq_len(ncol(red)))
+      lrt <- DESeq2::nbinomLRT(dds, full = design, reduced = red, quiet = TRUE)
+      rs <- DESeq2::results(lrt, pAdjustMethod = adjust.method)
+      p <- rs$pvalue; qv <- rs$padj; p[is.na(p)] <- 1; qv[is.na(qv)] <- 1
+      data.frame(F = rs$stat, P.Value = p, adj.P.Val = qv)[match(rownames(tops_single[[1]]), rownames(rs)), ]
+    })
+  }
   mc <- S4Vectors::mcols(dds)
-  out <- .finalize_engine(tops_single, cm, p.value, lfc_dt = if (test == "treat") 0 else lfc)
+  out <- .finalize_engine(tops_single, cm, p.value, lfc_dt = if (test == "treat") 0 else lfc, ftests = ftests)
   c(out, list(fit = NULL, cfit = NULL, design = design, contrast_matrix = cm, test = test,
-              engine = paste0("DESeq2 Wald", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
+              engine = paste0("DESeq2 Wald", if (length(fsets)) " + LRT (F-tests)", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
               correlation = NULL, weights = NULL, warnings = warn,
               disp = list(kind = "deseq2", mean = mc[["baseMean"]], gene = mc[["dispGeneEst"]], fit = mc[["dispFit"]],
                           final = tryCatch(as.numeric(DESeq2::dispersions(dds)), error = function(e) mc[["dispMap"]]))))
@@ -153,13 +168,21 @@ run_de_engine <- function(engine = c("voom", "edger", "deseq2", "trend"), y, des
 
 # ---------------- plots ----------------
 # MA plot of one contrast: logFC against the average expression, coloured by the decision (-1 / 0 / 1)
-plot_ma <- function(tt, calls, lfc = 0, title = NULL) {
-  d <- data.frame(A = tt$AveExpr, M = tt$logFC, call = factor(calls[tt$Protein], levels = c(-1, 0, 1), labels = c("Down", "NS", "Up")))
+plot_ma <- function(tt, calls, lfc = 0, title = NULL, genes = character(0), label_size = 2.5, grid_lines = FALSE) {
+  d <- data.frame(gene = tt$Protein, A = tt$AveExpr, M = tt$logFC,
+                  call = factor(calls[tt$Protein], levels = c(-1, 0, 1), labels = c("Down", "NS", "Up")), stringsAsFactors = FALSE)
   p <- ggplot2::ggplot(d, ggplot2::aes(A, M, colour = call)) + ggplot2::geom_point(size = 0.8, alpha = 0.6) +
     ggplot2::scale_colour_manual(values = c(Down = "#2c7bb6", NS = "grey70", Up = "#d7191c"), drop = FALSE, name = NULL) +
     ggplot2::geom_hline(yintercept = 0, colour = "black") +
     ggplot2::labs(x = "Average expression (log2)", y = "log2 fold change", title = title) + ggplot2::theme_bw()
+  if (!isTRUE(grid_lines)) p <- p + ggplot2::theme(panel.grid = ggplot2::element_blank())
   if (lfc > 0) p <- p + ggplot2::geom_hline(yintercept = c(-lfc, lfc), linetype = "dashed", colour = "grey30")
+  lab <- d[d$gene %in% genes, , drop = FALSE]
+  if (nrow(lab)) {                                    # the same labelled genes as the volcano plot: boxed, colour = side
+    lab$side <- ifelse(lab$M >= 0, "#d7191c", "#2c7bb6")
+    p <- p + ggrepel::geom_label_repel(data = lab, ggplot2::aes(label = gene), colour = lab$side, fill = "white", size = label_size,
+                                       linewidth = 0.25, max.overlaps = Inf, box.padding = 0.4, min.segment.length = 0, show.legend = FALSE)
+  }
   p
 }
 

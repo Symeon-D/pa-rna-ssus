@@ -1,13 +1,12 @@
-# input types offered in the Data tab; the local-folder option is only available when the app runs on the user's own machine
+# input types offered in the Data tab
 INPUT_MODES <- c("Count table (genes x samples)" = "counts",
                  "featureCounts file" = "featurecounts",
                  "STAR ReadsPerGene files" = "star",
                  "Salmon output (zip of the sample folders)" = "salmon_zip",
-                 if (isTRUE(getOption("parnassus.local_paths", interactive()))) c("Salmon output (local folder)" = "salmon_dir"),
                  "Pre-normalised table (CPM / TPM / log)" = "norm")
 
 tab_data <- function() {
-  tabPanel("1. Data & QC",
+  tabPanel("1. Data",
     tags$script(HTML("
       Shiny.addCustomMessageHandler('excl_icons', function(m) {
         var el = $('#' + m.id), tb = el.find('.dataTables_scrollBody table.dataTable');
@@ -45,9 +44,8 @@ tab_data <- function() {
         h4("Group definition"),
         uiOutput("group_vars_ui"),
         uiOutput("filter_ui"),
-        uiOutput("group_colors_ui"),
-        uiOutput("qc_opts_ui"))),
-      # ---- right: 2 x 2 QC grid + data inspection ----
+        uiOutput("group_colors_ui"))),
+      # ---- right: the uploaded data (QC, outliers, filtering and normalization are in tab 2) ----
       column(9, tabsetPanel(id = "data_tabs", selected = "Expression data",
         tabPanel("Expression data", br(), uiOutput("data_status"),
                  helpText("Double-click a cell to edit it. Click a column header to rename the column (Enter to confirm). ",
@@ -66,23 +64,7 @@ tab_data <- function() {
                             "Changing the list resets the filter, normalization, imputation and the analysis results."),
                    actionButton("excl_restore_all", "Restore all samples", class = "btn-sm"),
                    uiOutput("excl_status")),
-                 DT::DTOutput("meta_dt"), br(), h5("Groups"), tableOutput("group_counts")),
-        tabPanel("QC plots", br(), uiOutput("qc_grid_ui")),
-        tabPanel("Outlier detection", br(),
-          uiOutput("out_msg"),
-          fluidRow(
-            column(3, wellPanel(
-              helpText("VST (counts) or the log values -> PCA on the most variable genes (set in the QC plot options, ",
-                       "'Top variable genes for PCA') -> robust Mahalanobis distance (MCD) on the first PCs."),
-              numericInput("out_k", "Number of PCs used", 3, min = 2, max = 10, step = 1),
-              actionButton("out_run", "Detect outliers", class = "btn-primary"),
-              hr(),
-              numericInput("out_alpha", "Significance level (cutoff = chi-square at 1 - level)", 0.025, min = 0.0001, max = 0.5, step = 0.005),
-              uiOutput("out_remove_ui"))),
-            column(9,
-              plotOutput("out_plot", height = "360px"),
-              plotOutput("out_scores", height = "360px"),
-              h5("Flagged samples"), tableOutput("out_table"))))))
+                 DT::DTOutput("meta_dt"), br(), h5("Groups"), tableOutput("group_counts"))))
     )
   )
 }

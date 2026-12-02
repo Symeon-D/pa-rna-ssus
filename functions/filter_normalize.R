@@ -90,7 +90,7 @@ plot_rle <- function(values, groups = NULL, colors = NULL, title = "") {
 
 plot_norm_density <- function(values, groups = NULL, colors = NULL, title = "", xlab = "log2 expression") {
   d <- .nm_long(values, groups)
-  .nm_fill(ggplot2::ggplot(d, ggplot2::aes(v, group = Sample, colour = Group)) + ggplot2::geom_density(linewidth = 0.5) +
+  .nm_fill(ggplot2::ggplot(d, ggplot2::aes(v, group = Sample, colour = Group)) + ggplot2::geom_density(linewidth = 0.5, key_glyph = "path") +
              ggplot2::labs(x = xlab, y = "Density", title = title) + ggplot2::theme_bw(), colors, "colour")
 }
 

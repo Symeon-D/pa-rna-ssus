@@ -5,13 +5,14 @@
 output$norm_side_ui <- renderUI({
   app_gen()
   if (!count_mode())
-    return(helpText("This tab needs raw counts. Your input type is a pre-normalised table, which is used as it is."))
+    return(tagList(helpText("Filtering and normalization need raw counts. Your input type is a pre-normalised table, which is used as it is."),
+                   hr(), uiOutput("qc_opts_ui")))
   tagList(
     h4("A. Low-count filter"),
     helpText("Keeps genes with enough counts in at least as many samples as the smallest group (edgeR filterByExpr)."),
     numericInput("flt_min_count", "Min count (in the CPM-equivalent)", 10, min = 0, step = 1),
     numericInput("flt_min_total", "Min total count over all samples", 15, min = 0, step = 5),
-    numericInput("flt_min_prop", "Min proportion (groups larger than 10)", 0.7, min = 0.1, max = 1, step = 0.05),
+    numericInput("flt_min_prop", "Min proportion", 0.7, min = 0.1, max = 1, step = 0.05),
     actionButton("run_cnt_filter", "Apply filter", class = "btn-primary"),
     actionButton("reset_cnt_filter", "Remove filter"),
     textOutput("cnt_filter_msg"),
@@ -20,21 +21,39 @@ output$norm_side_ui <- renderUI({
     selectInput("norm_method", "Method", NORM_CHOICES),
     uiOutput("norm_note_ui"),
     actionButton("apply_norm", "Normalize", class = "btn-success"),
-    actionButton("reset_norm", "Remove normalization"))
+    actionButton("reset_norm", "Remove normalization"),
+    hr(), uiOutput("qc_opts_ui"))
 })
 
 output$norm_note_ui <- renderUI({ req(input$norm_method); helpText(NORM_NOTES[[input$norm_method]]) })
 
 output$norm_main_ui <- renderUI({
   app_gen()
-  if (!count_mode()) return(NULL)
-  tabsetPanel(id = "norm_tabs",
+  tabs <- list(
+    tabPanel("QC plots", br(), uiOutput("qc_grid_ui")),
+    tabPanel("Outlier detection", br(),
+      uiOutput("out_msg"),
+      fluidRow(
+        column(3, wellPanel(
+          helpText("VST (counts) or the log values -> PCA on the most variable genes (set in the QC plot options, ",
+                   "'Top variable genes for PCA') -> robust Mahalanobis distance (MCD) on the first PCs."),
+          numericInput("out_k", "Number of PCs used", 3, min = 2, max = 10, step = 1),
+          actionButton("out_run", "Detect outliers", class = "btn-primary"),
+          hr(),
+          numericInput("out_alpha", "Significance level (cutoff = chi-square at 1 - level)", 0.025, min = 0.0001, max = 0.5, step = 0.005),
+          uiOutput("out_remove_ui"))),
+        column(9,
+          plotOutput("out_plot", height = "360px"),
+          plotOutput("out_scores", height = "360px"),
+          h5("Flagged samples"), tableOutput("out_table")))))
+  if (count_mode()) tabs <- c(tabs, list(
     tabPanel("Filtering", br(), uiOutput("flt_preview_msg"), plotOutput("flt_plot", height = "380px")),
     tabPanel("Normalization diagnostics", br(), uiOutput("nm_msg"),
       fluidRow(column(6, plotOutput("rle_before", height = "320px")), column(6, plotOutput("rle_after", height = "320px"))),
       fluidRow(column(6, plotOutput("den_before", height = "300px")), column(6, plotOutput("den_after", height = "300px"))),
       h5("Library sizes and scaling factors"), tableOutput("nm_table"),
-      downloadButton("dl_nm_table", "CSV", class = "btn-xs")))
+      downloadButton("dl_nm_table", "CSV", class = "btn-xs"))))
+  do.call(tabsetPanel, c(list(id = "norm_tabs", selected = "QC plots"), tabs))
 })
 
 # ---- filter ----

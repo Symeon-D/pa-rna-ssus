@@ -12,15 +12,28 @@
     app_gen()
     if (!count_mode()) return(helpText("Pre-normalised log values: limma-trend."))
     tagList(radioButtons("de_engine", "Engine", DE_ENGINES, selected = "voom"),
-            helpText("limma-voom: weights, replicate blocking, F-tests. edgeR: quasi-likelihood F-tests. DESeq2: Wald test with optional shrinkage (no F-tests)."))
+            helpText("limma-voom: weights, replicate blocking, F-tests. edgeR: quasi-likelihood F-tests. DESeq2: Wald test for single contrasts (optional shrinkage), likelihood-ratio test for joint F-tests."))
+  })
+
+  # the test options belong to the engine: limma eBayes / treat, edgeR QL F-test / glmTreat, DESeq2 has none (Wald, LRT for F-tests)
+  output$de_test_ui <- renderUI({
+    app_gen()
+    eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
+    if (eng == "deseq2") return(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test. The fold change below is applied as a cut-off on the calls."))
+    ch <- if (eng == "edger") c("QL F-test" = "eBayes", "glmTreat (min. fold change)" = "treat")
+          else c("eBayes" = "eBayes", "treat (min. fold change)" = "treat")
+    radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE)
   })
 
   # voom already models the mean-variance trend, so trend = FALSE for counts; limma-trend (TRUE) for log values
   output$de_trend_ui <- renderUI({
     app_gen()
-    tagList(checkboxInput("de_trend", "trend = TRUE", !count_mode()),
-            helpText(if (count_mode()) "Counts: limma-voom (voom weights; the trend is already modelled)."
-                     else "Pre-normalised log values: limma-trend."))
+    eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
+    if (eng %in% c("edger", "deseq2")) return(NULL)
+    if (eng == "voom")      # voom models the mean-variance trend itself: shown, grayed out, not clickable
+      return(tagList(div(class = "checkbox disabled", tags$label(tags$input(type = "checkbox", disabled = NA), "trend = TRUE")),
+                     helpText("Counts: limma-voom models the mean-variance trend (not available here).")))
+    tagList(checkboxInput("de_trend", "trend = TRUE", TRUE), helpText("Pre-normalised log values: limma-trend."))
   })
 
   de_meta <- reactive({
@@ -400,7 +413,7 @@
       res <- withProgress(message = paste("Running", if (eng == "trend") "limma-trend" else names(DE_ENGINES)[match(eng, DE_ENGINES)]), value = 0.5,
         run_de_engine(eng, y, d, cm, counts = cnt, norm_factors = nfac,
                       block = if (lim) de_block() else NULL, use_aw = lim && isTRUE(input$de_aw),
-                      test = input$de_test, fc = input$de_fc,
+                      test = input$de_test %||% "eBayes", fc = input$de_fc,
                       trend = isTRUE(input$de_trend), robust = if (eng == "deseq2") TRUE else isTRUE(input$de_robust),
                       lfc = log2(input$de_fc), dt_method = input$dt_method %||% "separate",
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
@@ -437,7 +450,7 @@
     w <- r$weights
     # same pattern as the volcano "Show data": a small toggle button, the table scrolls sideways in a bordered box.
     # Rows: Group on top, then the sample, then its weight - one column per sample.
-    aw_ui <- if (is.null(w)) "not used" else {
+    aw_ui <- if (is.null(w) || !grepl("^limma", r$engine %||% "limma")) "not used" else {
       smp <- names(w) %||% as.character(seq_along(w))
       md <- tryCatch(sample_meta(), error = function(e) NULL)
       grp <- if (!is.null(md) && "Group" %in% colnames(md) && !is.null(rownames(md)))
@@ -456,8 +469,12 @@
               tags$tr(tags$th("Weight", style = paste(cell, "text-align:left;")),
                       lapply(seq_along(w), function(i) tags$td(sprintf("%.3f", w[[i]]), style = cell)))))))
     }
-    div(style = "color:#555; margin-bottom:10px;", sprintf("Engine: %s | test: %s | duplicateCorrelation consensus: %s | sample weights: ",
-           r$engine %||% "limma", r$test, if (is.null(r$correlation)) "not used" else round(r$correlation, 3)), aw_ui)
+    eng <- r$engine %||% "limma"; lim <- grepl("^limma", eng)
+    tst <- if (lim) r$test else if (grepl("edgeR", eng)) (if (identical(r$test, "treat")) "glmTreat" else "QL F-test") else "Wald"
+    div(style = "color:#555; margin-bottom:10px;",
+        paste0("Engine: ", eng, " | test: ", tst),
+        if (lim) tagList(sprintf(" | duplicateCorrelation consensus: %s | sample weights: ",
+                                 if (is.null(r$correlation)) "not used" else round(r$correlation, 3)), aw_ui))
   })
 
   # joint F-tests: same Up / Down / NS structure, one row per component contrast
@@ -550,7 +567,14 @@
               downloadButton(paste0("vol_dl_", i), "Download PNG", class = "btn-xs")),
           conditionalPanel(sprintf("input.vol_tog_%d %% 2 == 1", i),
             div(style = "max-height:300px; overflow:auto; margin-top:6px;",
-                tableOutput(paste0("vol_tbl_", i)))))
+                tableOutput(paste0("vol_tbl_", i)))),
+          # MA plot of the same contrast: same labelled genes, label size and grid option as the volcano
+          plotOutput(paste0("ma_plot_", i), width = "100%", height = "480px"),
+          div(actionButton(paste0("ma_tog_", i), "Show data", icon = icon("table"), class = "btn-xs"),
+              downloadButton(paste0("ma_dl_", i), "Download PNG", class = "btn-xs")),
+          conditionalPanel(sprintf("input.ma_tog_%d %% 2 == 1", i),
+            div(style = "max-height:300px; overflow:auto; margin-top:6px;",
+                tableOutput(paste0("ma_tbl_", i)))))
       }))
   })
 
@@ -563,9 +587,25 @@
                      grid_lines = isTRUE(input$vol_grid), label_size = input$vol_label_size)
   }
 
+  ma_plot_i <- function(i) {
+    r <- de_res(); req(r, i <= length(r$tops)); cn <- names(r$tops)[i]; req(cn %in% r$single_names)
+    calls <- dt_matrix(r$dt)[, cn]; names(calls) <- rownames(r$dt)
+    plot_ma(r$tops[[i]], calls, if (identical(r$test, "treat")) 0 else (r$lfc %||% 0), cn,
+            genes = vol_picker$selected(), label_size = input$vol_label_size %||% 2.5, grid_lines = isTRUE(input$vol_grid))
+  }
+
   observeEvent(de_res(), {
     for (i in seq_along(de_res()$tops)) local({
       ii <- i
+      output[[paste0("ma_plot_", ii)]] <- renderPlot(ma_plot_i(ii), res = 100)
+      output[[paste0("ma_tbl_", ii)]] <- renderTable({ tt <- de_res()$tops[[ii]]; head(as_names(tt[order(-abs(tt$t)), ]), 300) }, digits = 4)
+      output[[paste0("ma_dl_", ii)]] <- downloadHandler(
+        filename = function() paste0("MA_", names(de_res()$tops)[ii], ".png"),
+        content = function(file) ggplot2::ggsave(file, ma_plot_i(ii), width = 6.5, height = 5.8, dpi = 300))
+      observeEvent(input[[paste0("ma_tog_", ii)]], {
+        updateActionButton(session, paste0("ma_tog_", ii),
+                           label = if (input[[paste0("ma_tog_", ii)]] %% 2 == 1) "Hide data" else "Show data")
+      }, ignoreInit = TRUE)
       output[[paste0("vol_plot_", ii)]] <- renderPlot(volcano_plot(ii), res = 100)
       output[[paste0("vol_tbl_", ii)]] <- renderTable({ tt <- de_res()$tops[[ii]]; head(as_names(tt[order(-abs(tt$t)), ]), 300) }, digits = 4)
       output[[paste0("vol_dl_", ii)]] <- downloadHandler(
@@ -745,21 +785,14 @@
                ignoreInit = TRUE, ignoreNULL = FALSE)
 
 
-  # ---- MA plot and dispersion of the engine that was used ----
-  output$ma_ui <- renderUI({
-    r <- de_res(); validate(need(!is.null(r), "Run the differential analysis first."))
-    tagList(selectInput("ma_contrast", "Contrast", r$single_names),
-            fluidRow(column(6, plotOutput("ma_plot", height = "420px")), column(6, plotOutput("disp_plot", height = "420px"))),
-            helpText("MA plot: coloured by the decision of the run. Dispersion: voom mean-variance trend, edgeR BCV or DESeq2 dispersion."))
+  # ---- dispersion / mean-variance plot of the engine that was used (right of the table of significant genes) ----
+  output$disp_ui <- renderUI({
+    r <- de_res(); req(r)
+    if (is.null(plot_dispersion(r))) return(NULL)
+    plotOutput("disp_plot", height = "300px")
   })
-  output$ma_plot <- renderPlot({
-    r <- de_res(); req(r, input$ma_contrast, input$ma_contrast %in% r$single_names)
-    cn <- input$ma_contrast
-    calls <- dt_matrix(r$dt)[, cn]; names(calls) <- rownames(r$dt)
-    plot_ma(r$tops[[cn]], calls, if (identical(r$test, "treat")) 0 else (r$lfc %||% 0), cn)
-  }, res = 100)
   output$disp_plot <- renderPlot({
     r <- de_res(); req(r)
-    p <- plot_dispersion(r); validate(need(!is.null(p), "This engine stores no dispersion information."))
-    p
+    p <- plot_dispersion(r); req(p)
+    p + ggplot2::theme(plot.title = ggplot2::element_text(size = 9))
   }, res = 100)
