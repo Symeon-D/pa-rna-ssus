@@ -1,4 +1,4 @@
-# ======================= 4. BATCH & SVA =======================
+# ======================= 3. BATCH & SVA =======================
 sva_m <- reactive(final_expr())
 sva_meta <- reactive({ cs <- colnames(sva_m()); sample_meta()[cs, , drop = FALSE] })
 sva_vars <- reactive({                       # the created Group first, then the other variables
@@ -24,7 +24,7 @@ output$sva_notice <- renderUI({
   m <- sva_m()
   if (!anyNA(m)) return(NULL)
   div(class = "alert alert-warning",
-      sprintf("SVA and the post-correction check need a matrix without missing values: run imputation first (tab 3). Everything else on this page already works; it uses the %d proteins (of %d) without missing values.",
+      sprintf("SVA and the post-correction check need a matrix without missing values: this matrix has missing values. Everything else on this page uses the %d genes (of %d) without missing values.",
               sum(stats::complete.cases(m)), nrow(m)))
 })
 
@@ -44,12 +44,12 @@ dl_plot("dl_sva_varvar", function() sva_varvar_obj(), "variable_relationships.pn
 # ---- PCs vs covariates ----
 sva_pc <- reactive({
   m <- sva_m()
-  validate(need(sum(stats::complete.cases(m)) >= 20, "Fewer than 20 proteins without missing values: impute first."))
+  validate(need(sum(stats::complete.cases(m)) >= 20, "Fewer than 20 genes without missing values."))
   r <- pc_covariates(m, sva_meta(), sva_types())
   validate(need(!is.null(r), "Not enough samples / variables for the PCA."))
   r
 })
-output$sva_pc_note <- renderUI(helpText(sprintf("PCA on %d proteins without missing values.", sva_pc()$n_rows)))
+output$sva_pc_note <- renderUI(helpText(sprintf("PCA on %d genes without missing values.", sva_pc()$n_rows)))
 output$sva_pc_cor <- renderPlot(sva_pc()$plot_cor, res = 100)
 output$sva_pc_imp <- renderPlot(sva_pc()$plot_impact, res = 100)
 dl_plot("dl_sva_pc_cor", function() sva_pc()$plot_cor, "PC_covariate_correlation.png", 7, 6)
@@ -62,13 +62,13 @@ vp_vars <- function() { ty <- sva_types(); list(cat = names(ty)[ty %in% c("binar
 observeEvent(input$sva_run_vp, {
   v <- vp_vars()
   if (!length(c(v$cat, v$cont))) return(showNotification("Keep at least one variable.", type = "warning"))
-  if (sum(stats::complete.cases(sva_m())) < 20) return(showNotification("Fewer than 20 proteins without missing values: impute first.", type = "warning"))
+  if (sum(stats::complete.cases(sva_m())) < 20) return(showNotification("Fewer than 20 genes without missing values.", type = "warning"))
   start_job("Variance partitioning", "run_varpart", list(sva_m(), sva_meta(), v$cat, v$cont, NULL),
             on_done = function(res) vp_pre(res))
 })
 output$sva_vp_ui <- renderUI({
   r <- vp_pre(); validate(need(!is.null(r), "Press 'Run variance partitioning'."))
-  tagList(helpText(sprintf("%d proteins without missing values.", r$n_rows)),
+  tagList(helpText(sprintf("%d genes without missing values.", r$n_rows)),
           plotOutput("sva_vp_plot", height = "480px"), downloadButton("dl_sva_vp", "PNG"),
           h5("Median / mean variance explained (%)"), tableOutput("sva_vp_tbl"))
 })
@@ -85,23 +85,37 @@ output$sva_protect_ui <- renderUI({
     checkboxGroupInput("sva_adjust", "Known technical covariates (adjusted for)", choices = setdiff(v, "Group"), selected = batchy),
     helpText("Full model: interest + known covariates. Null model: known covariates only."))
 })
+output$sva_engine_ui <- renderUI({
+  app_gen()
+  ch <- if (count_mode()) c("svaseq (counts)" = "svaseq", "sva (normalized log values)" = "sva",
+                            "RUVg (negative-control genes)" = "ruvg", "RUVs (replicate groups)" = "ruvs", "RUVr (residuals)" = "ruvr")
+        else c("sva (log values)" = "sva")
+  selectInput("sva_engine", "Method", ch, width = "100%")
+})
 output$sva_run_ui <- renderUI({
   if (sva_complete()) actionButton("sva_run", "Run SVA", icon = icon("play"), class = "btn-primary")
   else tagList(tags$button(class = "btn btn-default", disabled = NA, "Run SVA"),
-               helpText("Not runnable: the matrix has missing values - run imputation first."))
+               helpText("Not runnable: the matrix has missing values."))
 })
 observeEvent(input$sva_run, {
-  if (!sva_complete()) return(showNotification("SVA needs a matrix without missing values: run imputation first.", type = "warning"))
+  if (!sva_complete()) return(showNotification("SVA needs a matrix without missing values.", type = "warning"))
   prot <- input$sva_protect %||% character(0); adj <- setdiff(input$sva_adjust %||% character(0), prot)
   if (!length(prot)) return(showNotification("Choose at least one variable of interest (normally the group).", type = "warning"))
   md <- sva_meta(); d <- data.frame(row.names = rownames(md))
   for (p in c(prot, adj)) { x <- md[[p]]; d[[p]] <- if (is.numeric(x) && length(unique(x)) > 5) as.numeric(x) else factor(x) }
   nsv <- input$sva_nsv; if (is.null(nsv) || is.na(nsv)) nsv <- NULL
-  start_job("Surrogate variable analysis", "run_sva", list(sva_m(), d, prot, adj, input$sva_method %||% "leek", nsv),
-            on_done = function(res) {
-              sva_res(res)
-              if (res$n_used == 0) showNotification(sprintf("No surrogate variables detected (estimate = %d, n = 0).", res$n_est), type = "message", duration = 10)
-            })
+  done <- function(res) {
+    sva_res(res)
+    if (res$n_used == 0) showNotification(sprintf("No surrogate variables detected (estimate = %d, n = 0).", res$n_est), type = "message", duration = 10)
+  }
+  eng <- input$sva_engine %||% "sva"
+  if (eng == "sva") {
+    start_job("Surrogate variable analysis", "run_sva", list(sva_m(), d, prot, adj, input$sva_method %||% "leek", nsv), on_done = done)
+  } else {          # counts based: svaseq / RUVSeq on the filtered raw counts
+    cnt <- cnt_input()[, colnames(sva_m()), drop = FALSE]
+    start_job(paste("Surrogate variable analysis:", eng), "run_sv_counts",
+              list(eng, cnt, d, prot, adj, input$sva_method %||% "leek", nsv, input$ruv_nctrl %||% 1000), on_done = done)
+  }
 })
 sva_assoc <- reactive({ r <- sva_res(); req(r$sv); sv_associations(r$sv, sva_meta(), sva_types()) })
 sva_assoc_h <- function() { r <- sva_res(); n <- if (is.null(r$sv)) 1 else ncol(r$sv); max(320, 62 * n + 170) }   # px, grows with the SVs
@@ -135,7 +149,13 @@ sva_sv_df <- reactive({
 # ---- post-correction check ----
 output$sva_remove_ui <- renderUI({
   ty <- sva_types(); vars <- setdiff(names(ty)[ty != "exclude"], c(input$group_vars, "Group"))
-  checkboxGroupInput("sva_remove", "Known covariates to remove as well (optional)", choices = vars, selected = character(0), inline = TRUE)
+  tagList(
+    if (count_mode()) radioButtons("sva_corr", "Correction method",
+      c("limma removeBatchEffect (SVs + ticked covariates)" = "rbe", "ComBat-seq (one batch variable, adjusted counts)" = "combat"), selected = "rbe"),
+    conditionalPanel("input.sva_corr == 'combat'",
+      selectInput("sva_combat_batch", "Batch variable", vars),
+      helpText("Adjusted counts are shown as log2 CPM. For the differential analysis put the batch into the design instead.")),
+    checkboxGroupInput("sva_remove", "Known covariates to remove as well (optional)", choices = vars, selected = character(0), inline = TRUE))
 })
 output$sva_pca_ui <- renderUI({
   ch <- c("Group", setdiff(names(sva_meta()), c("Group", "Sample", input$sample_col))); req(length(ch) > 0)
@@ -144,15 +164,25 @@ output$sva_pca_ui <- renderUI({
     selectInput("sva_pca_shape", "Shape by", c("none", ch), selected = isolate(input$sva_pca_shape) %||% "none", width = fit_w("Shape by", c("none", ch))))
 })
 observeEvent(input$sva_post_run, {
+  combat <- identical(input$sva_corr, "combat") && count_mode()
   known <- input$sva_remove %||% character(0); sv <- sva_sv_df()
-  if (is.null(sv) && !length(known)) return(showNotification("Carry at least one SV (previous tab) or tick a covariate to remove.", type = "warning"))
   m <- sva_m(); md <- sva_meta()
-  md2 <- if (!is.null(sv)) cbind(md, sv[rownames(md), , drop = FALSE]) else md
-  covs <- c(known, if (!is.null(sv)) colnames(sv))
-  post_res(list(corrected = correct_for_covariates(m, md2, covs, md$Group), covs = covs)); vp_post(NULL)
+  if (combat) {
+    b <- input$sva_combat_batch
+    if (is.null(b) || !nzchar(b)) return(showNotification("Choose the batch variable.", type = "warning"))
+    adj <- tryCatch(combat_seq_correct(cnt_input()[, colnames(m), drop = FALSE], md[[b]], md$Group), error = function(e) e)
+    if (inherits(adj, "error")) return(showNotification(paste("ComBat-seq:", conditionMessage(adj)), type = "error", duration = NULL))
+    corrected <- counts_to_logcpm(adj); covs <- paste("ComBat-seq on", b); m_after <- corrected; sv_after <- NULL
+  } else {
+    if (is.null(sv) && !length(known)) return(showNotification("Carry at least one SV (previous tab) or tick a covariate to remove.", type = "warning"))
+    md2 <- if (!is.null(sv)) cbind(md, sv[rownames(md), , drop = FALSE]) else md
+    covs <- c(known, if (!is.null(sv)) colnames(sv))
+    corrected <- correct_for_covariates(m, md2, covs, md$Group); m_after <- m; sv_after <- sv
+  }
+  post_res(list(corrected = corrected, covs = covs)); vp_post(NULL)
   v <- vp_vars()
   if (sum(stats::complete.cases(m)) >= 20 && length(c(v$cat, v$cont))) {
-    run_post <- function() start_job("Variance partitioning (after correction)", "run_varpart", list(m, md, v$cat, v$cont, sv),
+    run_post <- function() start_job("Variance partitioning (after correction)", "run_varpart", list(m_after, md, v$cat, v$cont, sv_after),
                                      on_done = function(res) vp_post(res))
     if (is.null(vp_pre()))                     # the 'before' run was never done: do it first, then the 'after' run
       start_job("Variance partitioning (before correction)", "run_varpart", list(m, md, v$cat, v$cont, NULL),
@@ -189,7 +219,7 @@ dl_plot("dl_sva_pc_before", function() sva_pc_before_obj(), "PC_covariate_correl
 dl_plot("dl_sva_pc_after", function() sva_pc_after_obj(), "PC_covariate_correlation_after.png", 7, 6)
 output$sva_vp_cmp_ui <- renderUI({
   if (is.null(vp_pre()) || is.null(vp_post()))
-    return(helpText("Variance partitioning is running (before, then after) - or it needs at least 20 proteins without missing values."))
+    return(helpText("Variance partitioning is running (before, then after) - or it needs at least 20 genes without missing values."))
   tagList(fluidRow(column(6, plotOutput("sva_vp_before", height = "440px"), downloadButton("dl_sva_vp_before", "PNG")),
                    column(6, plotOutput("sva_vp_after", height = "440px"), downloadButton("dl_sva_vp_after", "PNG"))),
           h5("Median / mean variance explained (%)"), tableOutput("sva_cmp_tbl"))
@@ -203,4 +233,4 @@ output$sva_cmp_tbl <- renderTable({
   merge(vp_pre()$summary, vp_post()$summary, by = "Variable", all = TRUE, suffixes = c("_Before", "_After"))
 }, digits = 2)
 
-observeEvent(input$sva_skip, updateNavbarPage(session, "nav", selected = "5. Differential analysis"))
+observeEvent(input$sva_skip, updateNavbarPage(session, "nav", selected = "4. Differential analysis"))

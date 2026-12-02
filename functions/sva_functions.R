@@ -230,3 +230,77 @@ pca_before_after <- function(m_pre, m_post, meta, color_by = "Group", shape_by =
                                         p2 + ggplot2::theme(legend.position = "none"), nrow = 1),
                      leg, ncol = 1, rel_heights = c(1, 0.12))
 }
+
+# ---------- 7. RNA-seq counts: svaseq, RUVSeq, ComBat-seq (Phase 4) ----------
+# Negative-control genes for RUVg / RUVs: the n_ctrl genes least associated with the variables of interest
+# (voom + F-test on a model that holds ONLY the protected variables, so batch-driven genes can still be controls).
+ruv_controls <- function(counts, md, protect, n_ctrl = 1000) {
+  mod_prot <- stats::model.matrix(stats::as.formula(paste("~", paste0("`", protect, "`", collapse = " + "))), data = md)
+  if (ncol(mod_prot) < 2) stop("The variables of interest need at least two levels.")
+  y <- edgeR::calcNormFactors(edgeR::DGEList(counts))
+  v <- limma::voom(y, mod_prot, plot = FALSE)
+  fit <- limma::eBayes(limma::lmFit(v, mod_prot))
+  tt <- limma::topTable(fit, coef = seq_len(ncol(mod_prot))[-1], number = Inf, sort.by = "none")
+  p <- stats::setNames(tt$P.Value, rownames(tt))
+  names(sort(p, decreasing = TRUE))[seq_len(min(as.integer(n_ctrl), length(p)))]
+}
+
+# engine: "svaseq" | "ruvg" | "ruvs" | "ruvr". counts: genes x samples (filtered); md: sample sheet (rownames = samples)
+# Same return shape as run_sva(): list(n_est, n_used, sv) so the Batch & SVA tab and the DE design can use it unchanged.
+run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, md, protect, adjust = character(0),
+                          method = "leek", n_sv = NULL, n_ctrl = 1000, seed = 2026) {
+  engine <- match.arg(engine)
+  counts <- round(as.matrix(counts)); counts <- counts[rowSums(counts) > 0, , drop = FALSE]
+  md <- md[colnames(counts), , drop = FALSE]
+  f_full <- stats::as.formula(paste("~", paste0("`", c(protect, adjust), "`", collapse = " + ")))
+  mod_full <- stats::model.matrix(f_full, data = md)
+  mod_null <- if (length(adjust)) stats::model.matrix(stats::as.formula(paste("~", paste0("`", adjust, "`", collapse = " + "))), data = md) else stats::model.matrix(~ 1, data = md)
+  if (qr(mod_full)$rank < ncol(mod_full)) stop("The chosen variables are confounded (the model is not full rank): remove one of them.")
+  set.seed(seed)
+  n_given <- !(is.null(n_sv) || is.na(n_sv))
+  if (engine == "svaseq") {
+    dat <- counts[rowMeans(counts) > 1, , drop = FALSE]
+    if (nrow(dat) < 50) stop("Fewer than 50 genes with a mean count above 1: filter less strictly.")
+    n_est <- sva::num.sv(log(dat + 1), mod_full, method = method)
+    n_use <- if (n_given) as.integer(n_sv) else n_est
+    if (n_use < 1) return(list(n_est = n_est, n_used = 0L, sv = NULL))
+    W <- sva::svaseq(dat, mod_full, mod_null, n.sv = n_use)$sv
+    prefix <- "SV"
+  } else {
+    if (!requireNamespace("RUVSeq", quietly = TRUE)) stop("The 'RUVSeq' package is not installed.")
+    k <- if (n_given) as.integer(n_sv) else 2L
+    n_est <- k; n_use <- k
+    if (k < 1) return(list(n_est = k, n_used = 0L, sv = NULL))
+    prefix <- "RUV"
+    if (engine == "ruvr") {
+      mod_prot <- stats::model.matrix(stats::as.formula(paste("~", paste0("`", protect, "`", collapse = " + "))), data = md)
+      y <- edgeR::calcNormFactors(edgeR::DGEList(counts))
+      y <- edgeR::estimateGLMTagwiseDisp(edgeR::estimateGLMCommonDisp(y, mod_prot), mod_prot)
+      res <- stats::residuals(edgeR::glmFit(y, mod_prot), type = "deviance")
+      W <- RUVSeq::RUVr(counts, rownames(counts), k = k, residuals = res)$W
+    } else {
+      ctrl <- ruv_controls(counts, md, protect, n_ctrl)
+      if (engine == "ruvg") W <- RUVSeq::RUVg(counts, ctrl, k = k)$W
+      else {
+        grp <- as.character(interaction(md[, protect, drop = FALSE], drop = TRUE))
+        W <- RUVSeq::RUVs(counts, ctrl, k = k, scIdx = RUVSeq::makeGroups(grp))$W
+      }
+    }
+  }
+  sv <- as.data.frame(W); colnames(sv) <- paste0(prefix, seq_len(ncol(sv))); rownames(sv) <- colnames(counts)
+  list(n_est = n_est, n_used = n_use, sv = sv)
+}
+
+# ComBat-seq: adjusted COUNTS for one known batch variable (biology = group is protected). For visualisation / checks only:
+# differential expression should include the batch as a covariate of the design instead.
+combat_seq_correct <- function(counts, batch, group = NULL) {
+  counts <- round(as.matrix(counts)); counts <- counts[rowSums(counts) > 0, , drop = FALSE]
+  batch <- factor(batch)
+  if (nlevels(batch) < 2) stop("ComBat-seq needs at least two batches.")
+  if (!is.null(group)) {
+    group <- factor(group)
+    mm <- stats::model.matrix(~ batch + group)
+    if (qr(mm)$rank < ncol(mm)) stop("The batch is confounded with the group: it cannot be corrected without removing biology.")
+  }
+  sva::ComBat_seq(counts, batch = batch, group = group)
+}

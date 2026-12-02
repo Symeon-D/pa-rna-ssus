@@ -161,3 +161,20 @@ test_that("limma-voom pipeline runs on counts and returns the usual result shape
   r2 <- run_limma_pipeline(log2(m + 1), des, cm, trend = TRUE)             # log values: limma-trend
   expect_equal(r2$engine, "limma-trend")
 })
+
+test_that("svaseq / RUV engines return SV tables in the run_sva shape; ComBat-seq adjusts counts", {
+  skip_if_not_installed("sva"); skip_if_not_installed("edgeR")
+  src("sva_functions.R")
+  d <- make_demo_counts(); md <- d$meta; rownames(md) <- md$Sample
+  md$Group <- paste(md$Genotype, md$Condition)
+  m <- d$counts[filter_low_counts(d$counts, md$Group), ]
+  r <- run_sv_counts("svaseq", m, md, "Group", character(0), n_sv = 2)
+  expect_equal(dim(r$sv), c(ncol(m), 2)); expect_equal(rownames(r$sv), colnames(m))
+  if (requireNamespace("RUVSeq", quietly = TRUE)) for (e in c("ruvg", "ruvs", "ruvr")) {
+    r <- run_sv_counts(e, m, md, "Group", character(0), n_sv = 2, n_ctrl = 200)
+    expect_equal(ncol(r$sv), 2); expect_true(all(startsWith(colnames(r$sv), "RUV")))
+  }
+  adj <- combat_seq_correct(m, md$Batch, md$Group)
+  expect_equal(dim(adj), dim(m[rowSums(m) > 0, ]))
+  expect_error(combat_seq_correct(m, md$Group, md$Group), "confounded")
+})

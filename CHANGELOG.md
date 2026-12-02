@@ -1,5 +1,12 @@
 # Changelog
 
+## Phase 4 - batch & SVA for counts (unreleased, not yet run)
+- Surrogate variables from raw counts: `svaseq`, RUVg (empirical negative controls), RUVs (replicate groups), RUVr (residuals),
+  next to `sva` on the normalized log values. They return the same SV table, so choosing SVs for the DE design works as before.
+- Post-correction check: limma removeBatchEffect (as before) or ComBat-seq (adjusted counts, shown as log2 CPM) with before/after PCA,
+  PC-covariate correlations and variance partitioning. ComBat-seq is for visualisation; the DE design should hold the batch.
+- Fixed "Skip to differential analysis" (tab renamed in Phase 2); removed leftover imputation/protein wording.
+
 ## Phase 3 - limma-voom differential expression (unreleased, not yet run)
 - With count inputs the DE tab fits limma-voom on the filtered raw counts using the normalization factors of tab 2
   (TMM when a DESeq2-style method was chosen); sample quality weights = voomWithQualityWeights; technical replicates =
