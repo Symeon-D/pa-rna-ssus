@@ -6,7 +6,7 @@ proj_root <- tryCatch(
   error = function(e) normalizePath(".", mustWork = TRUE)
 )
 src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
-for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R")) src(f)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R", "de_engines.R")) src(f)
 
 make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
   set.seed(1)
@@ -177,4 +177,33 @@ test_that("svaseq / RUV engines return SV tables in the run_sva shape; ComBat-se
   adj <- combat_seq_correct(m, md$Batch, md$Group)
   expect_equal(dim(adj), dim(m[rowSums(m) > 0, ]))
   expect_error(combat_seq_correct(m, md$Group, md$Group), "confounded")
+})
+
+test_that("every DE engine returns the common result shape", {
+  skip_if_not_installed("edgeR")
+  d <- make_demo_counts(); md <- d$meta; rownames(md) <- md$Sample
+  md$Group_de <- factor(make.names(paste(md$Genotype, md$Condition)))
+  m <- d$counts[filter_low_counts(d$counts, md$Group_de), ]
+  des <- build_design(md); lv <- levels(md$Group_de)
+  cdf <- data.frame(name = c("A vs B", "C vs B", "joint"), expr = c(paste0(lv[2], " - ", lv[1]), paste0(lv[3], " - ", lv[1]), "A vs B | C vs B"),
+                    type = c("t", "t", "F"), stringsAsFactors = FALSE)
+  cm <- make_contrast_matrix(cdf, des)
+  chk <- function(r) {
+    expect_true(all(c("tops", "dt", "single_names", "ftest_names", "rank_stats", "engine") %in% names(r)))
+    expect_equal(r$single_names, c("A vs B", "C vs B")); expect_equal(r$ftest_names, "joint")
+    expect_true(all(c("Protein", "logFC", "AveExpr", "t", "P.Value", "adj.P.Val") %in% names(r$tops[["A vs B"]])))
+    expect_true("F" %in% names(r$tops[["joint"]])); expect_equal(ncol(r$dt), 3)
+    expect_true(all(unlist(r$tops[["A vs B"]][, c("P.Value", "adj.P.Val")]) >= 0))
+  }
+  chk(run_de_engine("voom", log2(m + 1), des, cm, counts = m))
+  chk(run_de_engine("edger", log2(m + 1), des, cm, counts = m, test = "eBayes"))
+  r <- run_de_engine("edger", log2(m + 1), des, cm, counts = m, test = "treat"); chk(r)
+  expect_s3_class(plot_dispersion(r), "ggplot")
+  cm2 <- make_contrast_matrix(cdf[1:2, ], des)
+  skip_if_not_installed("DESeq2")
+  r <- run_de_engine("deseq2", log2(m + 1), des, cm2, counts = m)
+  expect_equal(r$single_names, c("A vs B", "C vs B")); expect_s3_class(plot_dispersion(r), "ggplot")
+  calls <- setNames(dt_matrix(r$dt)[, 1], rownames(r$dt)); expect_s3_class(plot_ma(r$tops[[1]], calls), "ggplot")
+  expect_error(run_de_engine("deseq2", log2(m + 1), des, cm, counts = m), "F-tests")
+  expect_error(run_de_engine("edger", log2(m + 1), des, cm2), "raw counts")
 })

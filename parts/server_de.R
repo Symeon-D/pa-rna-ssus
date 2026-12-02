@@ -8,6 +8,13 @@
                    choices = ch, multiple = TRUE, selected = union(intersect(isolate(input$de_covs), ch), sv))
   })
 
+  output$de_engine_ui <- renderUI({
+    app_gen()
+    if (!count_mode()) return(helpText("Pre-normalised log values: limma-trend."))
+    tagList(radioButtons("de_engine", "Engine", DE_ENGINES, selected = "voom"),
+            helpText("limma-voom: weights, replicate blocking, F-tests. edgeR: quasi-likelihood F-tests. DESeq2: Wald test with optional shrinkage (no F-tests)."))
+  })
+
   # voom already models the mean-variance trend, so trend = FALSE for counts; limma-trend (TRUE) for log values
   output$de_trend_ui <- renderUI({
     app_gen()
@@ -386,14 +393,19 @@
       # a pre-normalised table -> limma-trend on the log values
       cnt <- if (count_mode()) cnt_input()[, rownames(d), drop = FALSE] else NULL
       nfac <- { nr <- nf_rv(); if (!is.null(nr) && nr$method %in% c("TMM", "RLE", "upperquartile", "none")) nr$factors else NULL }
-      res <- withProgress(message = "Running limma", value = 0.5,
-        run_limma_pipeline(y, d, cm, block = de_block(), use_aw = isTRUE(input$de_aw),
-                           test = input$de_test, fc = input$de_fc,
-                           trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust),
-                           lfc = log2(input$de_fc), dt_method = input$dt_method,
-                           adjust.method = input$dt_adjust, p.value = input$dt_p,
-                           progress = function(m) setProgress(detail = m),
-                           counts = cnt, norm_factors = nfac))
+      eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
+      lim <- eng %in% c("voom", "trend")
+      if (!lim && (isTRUE(input$de_block) || isTRUE(input$de_aw)))
+        showNotification("Technical-replicate blocking and sample weights are limma-only: ignored for this engine.", type = "warning")
+      res <- withProgress(message = paste("Running", if (eng == "trend") "limma-trend" else names(DE_ENGINES)[match(eng, DE_ENGINES)]), value = 0.5,
+        run_de_engine(eng, y, d, cm, counts = cnt, norm_factors = nfac,
+                      block = if (lim) de_block() else NULL, use_aw = lim && isTRUE(input$de_aw),
+                      test = input$de_test, fc = input$de_fc,
+                      trend = isTRUE(input$de_trend), robust = if (eng == "deseq2") TRUE else isTRUE(input$de_robust),
+                      lfc = log2(input$de_fc), dt_method = input$dt_method %||% "separate",
+                      adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
+                      progress = function(m) setProgress(detail = m)))
+      for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(input$de_fc)                              # fold-change threshold of this run (volcano plots)
       res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
@@ -731,3 +743,23 @@
   observeEvent(input$add_all, updateTabsetPanel(session, "de_tabs", selected = "Design & contrasts"))
   observeEvent(input$de_covs, updateTabsetPanel(session, "de_tabs", selected = "Design & contrasts"),
                ignoreInit = TRUE, ignoreNULL = FALSE)
+
+
+  # ---- MA plot and dispersion of the engine that was used ----
+  output$ma_ui <- renderUI({
+    r <- de_res(); validate(need(!is.null(r), "Run the differential analysis first."))
+    tagList(selectInput("ma_contrast", "Contrast", r$single_names),
+            fluidRow(column(6, plotOutput("ma_plot", height = "420px")), column(6, plotOutput("disp_plot", height = "420px"))),
+            helpText("MA plot: coloured by the decision of the run. Dispersion: voom mean-variance trend, edgeR BCV or DESeq2 dispersion."))
+  })
+  output$ma_plot <- renderPlot({
+    r <- de_res(); req(r, input$ma_contrast, input$ma_contrast %in% r$single_names)
+    cn <- input$ma_contrast
+    calls <- dt_matrix(r$dt)[, cn]; names(calls) <- rownames(r$dt)
+    plot_ma(r$tops[[cn]], calls, if (identical(r$test, "treat")) 0 else (r$lfc %||% 0), cn)
+  }, res = 100)
+  output$disp_plot <- renderPlot({
+    r <- de_res(); req(r)
+    p <- plot_dispersion(r); validate(need(!is.null(p), "This engine stores no dispersion information."))
+    p
+  }, res = 100)

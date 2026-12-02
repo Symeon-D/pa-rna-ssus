@@ -21,6 +21,8 @@ observeEvent(input$run_gsea, {
   if (is.null(de_res())) return(showNotification("Run the differential analysis first.", type = "error"))
   if (length(gsea_missing()))
     return(showNotification(paste("Missing packages:", paste(gsea_missing(), collapse = ", ")), type = "error"))
+  if (is.null(de_res()$cfit))
+    return(showNotification("GSEA currently needs a limma result (limma-voom or limma-trend); ranking by edgeR / DESeq2 statistics comes with the enrichment step.", type = "warning", duration = 12))
   if (!length(input$gsea_contrasts) || !length(input$gsea_ont))
     return(showNotification("Choose at least one contrast and one ontology.", type = "error"))
   nn <- function(x) if (is.null(x) || is.na(x)) NULL else x

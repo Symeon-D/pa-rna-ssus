@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 5 - edgeR and DESeq2 engines (unreleased, not yet run)
+- Engine selector in the DE tab for count inputs: limma-voom, edgeR quasi-likelihood (glmQLFit / glmQLFTest, glmTreat, F-tests)
+  and DESeq2 (Wald, optional ashr / normal shrinkage, treat = lfcThreshold). `run_de_engine()` in `functions/de_engines.R`
+  returns the same result shape for all of them, so volcano, Venn, subsets, gene plots, heatmap and enrichment keep working.
+- Options only an engine supports are hidden: replicate blocking, sample weights, trend and decideTests method (limma);
+  robust (limma / edgeR); shrinkage (DESeq2). DESeq2 has no F-tests (an error says so).
+- New "MA & dispersion" sub-tab: MA plot per contrast plus the voom trend, edgeR BCV or DESeq2 dispersion plot.
+- GSEA still needs a limma result (ranking by edgeR / DESeq2 statistics follows with the enrichment step).
+
 ## Phase 4 - batch & SVA for counts (unreleased, not yet run)
 - Surrogate variables from raw counts: `svaseq`, RUVg (empirical negative controls), RUVs (replicate groups), RUVr (residuals),
   next to `sva` on the normalized log values. They return the same SV table, so choosing SVs for the DE design works as before.

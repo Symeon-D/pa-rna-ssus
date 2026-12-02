@@ -75,7 +75,7 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
                                counts = NULL, norm_factors = NULL) {
   test <- match.arg(test)
 
-  aw <- NULL; corr <- NULL
+  aw <- NULL; corr <- NULL; voom_xy <- NULL; voom_line <- NULL
   if (!is.null(counts)) {
     # ---- RNA-seq counts: voom (precision weights from the mean-variance trend) ----
     # use_aw -> voomWithQualityWeights (sample weights); block -> voom + duplicateCorrelation, two passes.
@@ -85,7 +85,7 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
     dge <- edgeR::DGEList(counts)
     if (is.null(norm_factors)) dge <- edgeR::calcNormFactors(dge, method = "TMM")
     else dge$samples$norm.factors <- as.numeric(norm_factors[colnames(counts)])
-    vfun <- function(...) if (use_aw) voomWithQualityWeights(dge, design, plot = FALSE, ...) else voom(dge, design, plot = FALSE, ...)
+    vfun <- function(...) if (use_aw) voomWithQualityWeights(dge, design, plot = FALSE, ...) else voom(dge, design, plot = FALSE, save.plot = TRUE, ...)
     progress(if (use_aw) "voomWithQualityWeights" else "voom")
     v <- vfun()
     if (!is.null(block)) {
@@ -99,6 +99,7 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
       progress("lmFit")
       fit <- lmFit(v, design)
     }
+    voom_xy <- v$voom.xy; voom_line <- v$voom.line
     if (use_aw) aw <- setNames(as.numeric(v$targets$sample.weights), colnames(counts))
     engine <- if (use_aw) "limma-voom (quality weights)" else "limma-voom"
   } else {
@@ -175,7 +176,9 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
 
   list(fit = final_fit, cfit = cfit, dt = dt, tops = tops,
        p_value = p.value, fsets = fsets, single_names = setdiff(order_names, names(fsets)), ftest_names = names(fsets), correlation = corr, weights = aw,
-       design = design, contrast_matrix = contrast_matrix, test = test, engine = engine)
+       design = design, contrast_matrix = contrast_matrix, test = test, engine = engine,
+       voom_xy = voom_xy, voom_line = voom_line,
+       rank_stats = lapply(tops[setdiff(order_names, names(fsets))], function(tt) setNames(tt$t, tt$Protein)))
 }
 
 # ---- predefined subsets (your function, with small guards) -
