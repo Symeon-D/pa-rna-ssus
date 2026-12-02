@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 3 - limma-voom differential expression (unreleased, not yet run)
+- With count inputs the DE tab fits limma-voom on the filtered raw counts using the normalization factors of tab 2
+  (TMM when a DESeq2-style method was chosen); sample quality weights = voomWithQualityWeights; technical replicates =
+  voom + duplicateCorrelation (two passes). `trend` defaults to FALSE for voom. A pre-normalised table uses limma-trend.
+- The result keeps the proteomics shape (`tops`, `dt`, `fit`, `weights`, F-tests), so volcano, Venn, subsets, gene plots,
+  heatmap and enrichment work unchanged. The internal feature column is still called `Protein` (shown as the gene column).
+- Wording changed from proteins to genes in the DE tab.
+
 ## Phase 2 - filter & normalize (unreleased, not yet run)
 - Tab 2 "Filter & normalize": low-count filter (edgeR filterByExpr, live preview of kept genes) and normalization
   (TMM, RLE, upper quartile, median-of-ratios, VST, rlog, none) with RLE / density before-after plots and a factors table.

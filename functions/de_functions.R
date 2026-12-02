@@ -71,26 +71,54 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
                                test = c("treat", "eBayes"),
                                fc = 1.2, trend = TRUE, robust = TRUE, lfc = 0,
                                dt_method = "separate", adjust.method = "BH",
-                               p.value = 0.05, progress = function(m) NULL) {
+                               p.value = 0.05, progress = function(m) NULL,
+                               counts = NULL, norm_factors = NULL) {
   test <- match.arg(test)
 
-  aw <- NULL
-  if (use_aw) {
-    progress("arrayWeights")
-    aw <- arrayWeights(y, design = design)
-    names(aw) <- colnames(y)
-  }
-
-  corr <- NULL
-  if (!is.null(block)) {
-    progress("duplicateCorrelation")
-    corfit <- duplicateCorrelation(y, design = design, block = block, weights = aw)
-    corr <- corfit$consensus
-    progress("lmFit")
-    fit <- lmFit(y, design, block = block, correlation = corr, weights = aw)
+  aw <- NULL; corr <- NULL
+  if (!is.null(counts)) {
+    # ---- RNA-seq counts: voom (precision weights from the mean-variance trend) ----
+    # use_aw -> voomWithQualityWeights (sample weights); block -> voom + duplicateCorrelation, two passes.
+    if (!requireNamespace("edgeR", quietly = TRUE)) stop("The 'edgeR' package is not installed.")
+    counts <- as.matrix(counts)[, rownames(design), drop = FALSE]
+    counts <- counts[rowSums(counts) > 0, , drop = FALSE]
+    dge <- edgeR::DGEList(counts)
+    if (is.null(norm_factors)) dge <- edgeR::calcNormFactors(dge, method = "TMM")
+    else dge$samples$norm.factors <- as.numeric(norm_factors[colnames(counts)])
+    vfun <- function(...) if (use_aw) voomWithQualityWeights(dge, design, plot = FALSE, ...) else voom(dge, design, plot = FALSE, ...)
+    progress(if (use_aw) "voomWithQualityWeights" else "voom")
+    v <- vfun()
+    if (!is.null(block)) {
+      progress("duplicateCorrelation")
+      corr <- duplicateCorrelation(v, design, block = block)$consensus
+      v <- vfun(block = block, correlation = corr)
+      corr <- duplicateCorrelation(v, design, block = block)$consensus
+      progress("lmFit")
+      fit <- lmFit(v, design, block = block, correlation = corr)
+    } else {
+      progress("lmFit")
+      fit <- lmFit(v, design)
+    }
+    if (use_aw) aw <- setNames(as.numeric(v$targets$sample.weights), colnames(counts))
+    engine <- if (use_aw) "limma-voom (quality weights)" else "limma-voom"
   } else {
-    progress("lmFit")
-    fit <- lmFit(y, design, weights = aw)
+    # ---- log-scale values (pre-normalised table): limma-trend ----
+    if (use_aw) {
+      progress("arrayWeights")
+      aw <- arrayWeights(y, design = design)
+      names(aw) <- colnames(y)
+    }
+    if (!is.null(block)) {
+      progress("duplicateCorrelation")
+      corfit <- duplicateCorrelation(y, design = design, block = block, weights = aw)
+      corr <- corfit$consensus
+      progress("lmFit")
+      fit <- lmFit(y, design, block = block, correlation = corr, weights = aw)
+    } else {
+      progress("lmFit")
+      fit <- lmFit(y, design, weights = aw)
+    }
+    engine <- "limma-trend"
   }
 
   cfit <- contrasts.fit(fit, contrast_matrix)
@@ -147,7 +175,7 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
 
   list(fit = final_fit, cfit = cfit, dt = dt, tops = tops,
        p_value = p.value, fsets = fsets, single_names = setdiff(order_names, names(fsets)), ftest_names = names(fsets), correlation = corr, weights = aw,
-       design = design, contrast_matrix = contrast_matrix, test = test)
+       design = design, contrast_matrix = contrast_matrix, test = test, engine = engine)
 }
 
 # ---- predefined subsets (your function, with small guards) -

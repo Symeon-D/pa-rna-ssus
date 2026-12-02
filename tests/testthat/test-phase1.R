@@ -6,7 +6,7 @@ proj_root <- tryCatch(
   error = function(e) normalizePath(".", mustWork = TRUE)
 )
 src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
-for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R")) src(f)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R")) src(f)
 
 make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
   set.seed(1)
@@ -138,4 +138,26 @@ test_that("norm_counts returns a log matrix with one factor per sample for every
   for (meth in c("MOR", "VST")) expect_equal(ncol(norm_counts(m, meth)$values), ncol(m))
   g <- setNames(d$meta$Condition, d$meta$Sample)
   expect_s3_class(plot_rle(norm_counts(m, "TMM")$values, g), "ggplot")
+})
+
+test_that("limma-voom pipeline runs on counts and returns the usual result shape", {
+  skip_if_not_installed("edgeR")
+  d <- make_demo_counts(); md <- d$meta; rownames(md) <- md$Sample
+  md$Group_de <- factor(make.names(paste(md$Genotype, md$Condition)))
+  m <- d$counts[filter_low_counts(d$counts, md$Group_de), ]
+  des <- build_design(md); lv <- levels(md$Group_de)
+  cdf <- data.frame(name = "A vs B", expr = paste0(lv[2], " - ", lv[1]), type = "t", stringsAsFactors = FALSE)
+  cm <- make_contrast_matrix(cdf, des)
+  for (aw in c(FALSE, TRUE)) {
+    r <- run_limma_pipeline(log2(m + 1), des, cm, use_aw = aw, test = "eBayes", trend = FALSE, counts = m)
+    expect_true(grepl("voom", r$engine)); expect_equal(nrow(r$tops[[1]]), nrow(m))
+    expect_true(all(c("Protein", "logFC", "adj.P.Val") %in% names(r$tops[[1]])))
+    if (aw) expect_length(r$weights, ncol(m))
+  }
+  blk <- rep(c("a", "b", "c"), length.out = nrow(md))
+  r <- run_limma_pipeline(log2(m + 1), des, cm, block = blk, test = "treat", trend = FALSE, counts = m,
+                          norm_factors = norm_counts(m, "TMM")$factors)
+  expect_false(is.null(r$correlation))
+  r2 <- run_limma_pipeline(log2(m + 1), des, cm, trend = TRUE)             # log values: limma-trend
+  expect_equal(r2$engine, "limma-trend")
 })

@@ -8,6 +8,14 @@
                    choices = ch, multiple = TRUE, selected = union(intersect(isolate(input$de_covs), ch), sv))
   })
 
+  # voom already models the mean-variance trend, so trend = FALSE for counts; limma-trend (TRUE) for log values
+  output$de_trend_ui <- renderUI({
+    app_gen()
+    tagList(checkboxInput("de_trend", "trend = TRUE", !count_mode()),
+            helpText(if (count_mode()) "Counts: limma-voom (voom weights; the trend is already modelled)."
+                     else "Pre-normalised log values: limma-trend."))
+  })
+
   de_meta <- reactive({
     cs <- common()
     md <- sample_meta()[cs, , drop = FALSE]
@@ -113,12 +121,12 @@
     list(brackets = brackets, notes = notes, n_brk = if (is.null(brackets)) 0 else max(table(brackets$Protein)))
   })
   pp_obj <- reactive({
-    validate(need(length(pp_proteins()) > 0, "Select proteins in the search bar."))
+    validate(need(length(pp_proteins()) > 0, "Select genes in the search bar."))
     st <- pp_stats()
     p <- protein_plot_grid(pp_expr(), pp_proteins(), sample_meta(), input$pp_type %||% "boxplot",
                            input$pp_ncol %||% 4, isTRUE(input$pp_free %||% TRUE), group_colors_all(),
                            brackets = st$brackets, notes = st$notes)
-    validate(need(length(pp_proteins()) > 0, "Select proteins in the search bar."), need(!is.null(p), "None of the selected proteins is in the data."))
+    validate(need(length(pp_proteins()) > 0, "Select genes in the search bar."), need(!is.null(p), "None of the selected genes is in the data."))
     p
   })
   pp_h <- function() protein_plot_height(length(pp_proteins()), input$pp_ncol %||% 4, tryCatch(pp_stats()$n_brk, error = function(e) 0))
@@ -238,7 +246,7 @@
         else tagList(
           checkboxGroupInput("fsel_members", "Contrasts tested together (two or more)", choices = tn),
           helpText("Typical uses: several interactions (e.g. Int_KO1 + Int_KO2) or several baseline differences",
-                   "(e.g. KO1_vs_WT + KO2_vs_WT). The joint F-test finds proteins that change in ANY of them;",
+                   "(e.g. KO1_vs_WT + KO2_vs_WT). The joint F-test finds genes that change in ANY of them;",
                    "the direction of each contrast comes from decideTests(method = 'global')."))
       },
       custom = tagList(
@@ -374,13 +382,18 @@
       if (!is.null(ne)) stop("Design is not full rank; confounded: ", paste(ne, collapse = ", "))
       cm <- make_contrast_matrix(cdf, d)
       y <- final_expr()[, rownames(d), drop = FALSE]
+      # raw counts -> limma-voom (uses the filtered counts and the normalization factors of tab 2);
+      # a pre-normalised table -> limma-trend on the log values
+      cnt <- if (count_mode()) cnt_input()[, rownames(d), drop = FALSE] else NULL
+      nfac <- { nr <- nf_rv(); if (!is.null(nr) && nr$method %in% c("TMM", "RLE", "upperquartile", "none")) nr$factors else NULL }
       res <- withProgress(message = "Running limma", value = 0.5,
         run_limma_pipeline(y, d, cm, block = de_block(), use_aw = isTRUE(input$de_aw),
                            test = input$de_test, fc = input$de_fc,
-                           trend = input$de_trend, robust = input$de_robust,
+                           trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust),
                            lfc = log2(input$de_fc), dt_method = input$dt_method,
                            adjust.method = input$dt_adjust, p.value = input$dt_p,
-                           progress = function(m) setProgress(detail = m)))
+                           progress = function(m) setProgress(detail = m),
+                           counts = cnt, norm_factors = nfac))
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(input$de_fc)                              # fold-change threshold of this run (volcano plots)
       res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
@@ -431,8 +444,8 @@
               tags$tr(tags$th("Weight", style = paste(cell, "text-align:left;")),
                       lapply(seq_along(w), function(i) tags$td(sprintf("%.3f", w[[i]]), style = cell)))))))
     }
-    div(style = "color:#555; margin-bottom:10px;", sprintf("Test: %s | duplicateCorrelation consensus: %s | arrayWeights: ",
-           r$test, if (is.null(r$correlation)) "not used" else round(r$correlation, 3)), aw_ui)
+    div(style = "color:#555; margin-bottom:10px;", sprintf("Engine: %s | test: %s | duplicateCorrelation consensus: %s | sample weights: ",
+           r$engine %||% "limma", r$test, if (is.null(r$correlation)) "not used" else round(r$correlation, 3)), aw_ui)
   })
 
   # joint F-tests: same Up / Down / NS structure, one row per component contrast
@@ -487,14 +500,14 @@
         checkboxInput("pp_ns", "show ns", FALSE)),
       protein_picker_ui("pp_de", "Proteins to plot (the top 2 of every selected contrast are selected by default)"),
       plotOutput("pp_plot", height = "auto"), downloadButton("dl_pp", "PNG"),
-      hr(), h4("Differentially expressed proteins per contrast"),
+      hr(), h4("Differentially expressed genes per contrast"),
       ctl_row(
         ctl_dd("Comparisons", checkboxGroupInput("bar_contrasts", NULL, choices = cn, selected = cn), btn = "Select comparisons"),
         checkboxInput("bar_labels", "Show contrast names", TRUE),
         numericInput("bar_num_size", "Count font size (pt)", 12, min = 4, max = 30, width = fit_w("Count font size (pt)", "12")),
         div(style = "margin-bottom:15px;", downloadButton("dl_bar", "Download PNG"))),
       plotOutput("deg_bar", height = "360px"),
-      hr(), h4("Venn diagram of significant proteins"),
+      hr(), h4("Venn diagram of significant genes"),
       ctl_row(
         ctl_dd("Contrasts", checkboxGroupInput("venn_sig_contrasts", NULL, choices = cn_all,
                                                selected = cn[seq_len(min(2, length(cn)))]),
@@ -625,11 +638,11 @@
     names(rules) <- cols
     subset_from_rules(m, rules, input$rule_mode, isTRUE(input$rule_only))
   })
-  output$rule_count <- renderText(paste(length(rule_hits()), "proteins match the current rules"))
+  output$rule_count <- renderText(paste(length(rule_hits()), "genes match the current rules"))
 
   observeEvent(input$add_custom, {
     hits <- rule_hits()
-    if (!length(hits)) return(showNotification("No proteins match these rules.", type = "warning"))
+    if (!length(hits)) return(showNotification("No genes match these rules.", type = "warning"))
     nm <- trimws(input$rule_name)
     if (!nzchar(nm)) nm <- paste0("custom_", length(custom_subsets()) + 1)
     cs <- custom_subsets(); cs[[nm]] <- hits; custom_subsets(cs)
@@ -647,7 +660,7 @@
                      download = paste0(make.names(nm), ".csv"), class = "btn btn-xs btn-default",
                      title = "Download this subset"))))
     tags$table(class = "table table-condensed table-hover",
-      tags$thead(tags$tr(tags$th("Subset"), tags$th("Proteins"), tags$th(""))), tags$tbody(trs))
+      tags$thead(tags$tr(tags$th("Subset"), tags$th("Genes"), tags$th(""))), tags$tbody(trs))
   })
 
   output$dl_subsets <- downloadHandler(

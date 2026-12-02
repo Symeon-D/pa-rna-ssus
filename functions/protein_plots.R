@@ -17,7 +17,7 @@ protein_long <- function(m, proteins, meta) {
 # brackets: data.frame(Protein, g1, g2, label) -> bracket between two groups with stars (from limma);
 # notes: named character vector (Protein -> text) for contrasts that are not a plain two-group comparison
 protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, free_y = TRUE, colors = NULL,
-                              ylab = "log2 intensity", brackets = NULL, notes = NULL) {
+                              ylab = "log2 expression", brackets = NULL, notes = NULL) {
   df <- protein_long(m, proteins, meta)
   if (!nrow(df)) return(NULL)
   p <- ggplot2::ggplot(df, ggplot2::aes(Group, Value, colour = Group, fill = Group))
