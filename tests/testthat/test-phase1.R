@@ -6,7 +6,7 @@ proj_root <- tryCatch(
   error = function(e) normalizePath(".", mustWork = TRUE)
 )
 src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
-for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R", "de_engines.R")) src(f)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R", "de_functions.R", "de_engines.R", "run_fgsea.R")) src(f)
 
 make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
   set.seed(1)
