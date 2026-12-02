@@ -1,5 +1,9 @@
 # Changelog
 
+## Phase 7 - polish (unreleased, not yet run)
+- "Report" button: Markdown methods report (`functions/session_report.R`, `parts/server_report.R`).
+- README rewritten; `make_manifest.R` checks the RNA-seq packages. `manifest.json` must be regenerated on a machine with R.
+
 ## Phase 6 - enrichment (unreleased, not yet run)
 - Organism list comes from the registry (`functions/organisms.R`) and follows the Data tab; rrvgo / gProfiler use the registry too.
 - Gene id type (SYMBOL / ENSEMBL / ENTREZ) is detected from the row names, can be overridden, and is passed to ORA and GSEA

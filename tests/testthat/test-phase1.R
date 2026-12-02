@@ -226,3 +226,12 @@ test_that("run_fgsea accepts ready-made ranking statistics", {
   expect_true("c1" %in% names(out))
   r <- as.data.frame(out$c1); expect_true(r$NES[r$pathway == "up"] > 0)
 })
+
+test_that("methods report", {
+  src("session_report.R")
+  txt <- build_methods_report(list(mode = "raw counts", organism = "mouse", engine = "DESeq2", contrasts = c("A vs B"),
+                                   de_counts = list("A vs B" = 12L)), clean_inputs(list(de_fc = 1.5, upload_file = "x", a = 1:3)),
+                              versions = c(limma = "3.0"), session_text = "R x")
+  expect_match(txt, "DESeq2"); expect_match(txt, "A vs B \| 12"); expect_match(txt, "de_fc = 1.5"); expect_false(grepl("upload_file", txt))
+  expect_match(build_methods_report(list()), "analysis report")
+})
