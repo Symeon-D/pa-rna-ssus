@@ -65,15 +65,7 @@ output$log2_ui <- renderUI({
 })
 
 output$filter_ui <- renderUI({
-  if (in_mode() != "protein")
-    return(helpText("Low-count filtering and normalization come in the next step of the workflow (not implemented yet)."))
-  tagList(h4("Filter by group missingness"),
-    div(style = "display:flex; align-items:flex-end; gap:8px;",
-        numericInput("miss_thr", "Min % valid", 70, min = 0, max = 100, step = 5, width = "90px"),
-        div(style = "margin-bottom:15px;",
-            actionButton("run_filter", "Filter data", class = "btn-primary btn-sm"),
-            actionButton("reset_filter", "Reset", class = "btn-sm"))),
-    textOutput("filter_msg"))
+  helpText("Low-count filtering and normalization are in tab 2.")
 })
 
 output$gene_col_ui <- renderUI({
@@ -342,11 +334,12 @@ group_colors_all <- reactive({
 raw_aligned <- reactive(expr_raw()[, common(), drop = FALSE])
 filt_rv <- reactiveVal(NULL); norm_rv <- reactiveVal(NULL); imp_rv <- reactiveVal(NULL)
 norm_label <- reactiveVal(NULL); imp_label <- reactiveVal(NULL); filter_msg <- reactiveVal("")
+cnt_filt <- reactiveVal(NULL); nf_rv <- reactiveVal(NULL)   # filtered raw counts; normalization result (server_norm.R)
 norm_skip_msg <- reactiveVal(character(0))       # "Normalization skipped: ..." shown in the status bar
 
 observeEvent(raw_aligned(), {
   filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_skip_msg(character(0))
-  norm_label(NULL); imp_label(NULL); filter_msg("")
+  norm_label(NULL); imp_label(NULL); filter_msg(""); cnt_filt(NULL); nf_rv(NULL)
 })
 
 norm_input <- reactive(filt_rv() %||% raw_aligned())
@@ -363,7 +356,6 @@ status_ui <- renderUI({
     badge(paste("Raw", dimtxt(raw_aligned())), TRUE), "\u2192",
     badge(if (is.null(filt_rv())) "Filter: not applied" else paste("Filtered", dimtxt(filt_rv())), !is.null(filt_rv())), "\u2192",
     badge(if (is.null(norm_rv())) "Normalization: not applied" else paste("Normalized:", norm_label()), !is.null(norm_rv())), "\u2192",
-    badge(if (is.null(imp_rv())) "Imputation: not applied" else paste("Imputed:", imp_label()), !is.null(imp_rv())), "\u2192",
     badge(if (is.null(sv_now)) "SVs: none" else paste("SVs:", paste(colnames(sv_now), collapse = ", ")), !is.null(sv_now)),
     if (length(excluded()))
       tags$span(class = "label label-warning", style = "margin-left:4px; font-size:12px;",
@@ -372,25 +364,8 @@ status_ui <- renderUI({
       tags$span(class = "label label-danger", style = "margin-left:4px; font-size:12px;", norm_skip_msg()),
     tags$small(style = "color:#777; margin-left:8px;", "Downstream tabs use the latest stage."))
 })
-for (id in c("pipeline_status_data", "pipeline_status_norm", "pipeline_status_imp", "pipeline_status_sva", "pipeline_status_de"))
+for (id in c("pipeline_status_data", "pipeline_status_norm", "pipeline_status_sva", "pipeline_status_de"))
   output[[id]] <- status_ui
-
-# ---------------- missingness filter ----------------
-observeEvent(input$run_filter, {
-  tryCatch({
-    m <- raw_aligned(); md <- sample_meta()[colnames(m), , drop = FALSE]
-    capture.output(res <- filter_by_group_missingness(m, md, threshold = input$miss_thr / 100,
-                                                      group_column = "Group"))
-    filt_rv(res); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL)
-    filter_msg(sprintf("Kept %d of %d proteins (>= %g%% valid values in at least one group).",
-                       nrow(res), nrow(m), input$miss_thr))
-  }, error = function(e) showNotification(conditionMessage(e), type = "error"))
-})
-observeEvent(input$reset_filter, {
-  filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL)
-  filter_msg("Filter removed.")
-})
-output$filter_msg <- renderText(filter_msg())
 
 # ---------------- QC plots: created automatically, laid out as a 2 x 2 grid ----------------
 data_ready <- reactive(tryCatch({ expr_raw(); sample_meta(); common(); TRUE }, error = function(e) FALSE))

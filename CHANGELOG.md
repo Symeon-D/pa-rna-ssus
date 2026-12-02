@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 2 - filter & normalize (unreleased, not yet run)
+- Tab 2 "Filter & normalize": low-count filter (edgeR filterByExpr, live preview of kept genes) and normalization
+  (TMM, RLE, upper quartile, median-of-ratios, VST, rlog, none) with RLE / density before-after plots and a factors table.
+  Raw counts are never modified; later DE engines will use the filtered counts plus these factors.
+- Imputation tab and NormalyzerDE removed (with the imputers, `qc_normalization_need`, missing-value filter); legacy proteomics input removed.
+- Tabs renumbered (3 Batch & SVA, 4 Differential analysis, 5 Heatmap, 6 Pathway enrichment).
+- SVA messages still mention imputation (cosmetic, to be reworded).
+
 ## Phase 1 - counts ingestion (unreleased, not yet run)
 - Data tab: *Input type* selector - count table, featureCounts, STAR ReadsPerGene files, Salmon (zip of the sample
   folders, or a local folder when running locally), pre-normalised table, and the legacy proteomics table.

@@ -6,7 +6,7 @@ proj_root <- tryCatch(
   error = function(e) normalizePath(".", mustWork = TRUE)
 )
 src <- function(f) source(file.path(proj_root, "functions", f), local = FALSE)
-for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R")) src(f)
+for (f in c("helpers.R", "organisms.R", "read_counts.R", "read_salmon.R", "pca_outliers.R", "count_qc.R", "filter_normalize.R")) src(f)
 
 make_salmon_fixture <- function(root, n_samples = 3, n_tx = 20, with_aux = TRUE) {
   set.seed(1)
@@ -118,4 +118,24 @@ test_that("demo counts and count QC plots build", {
   for (p in list(qc_lib_size(d$counts, g), qc_detected_genes(d$counts, g), qc_count_density(d$counts, g),
                  qc_sample_cor(counts_to_logcpm(d$counts), g), qc_mean_var(d$counts)))
     expect_s3_class(p, "ggplot")
+})
+
+test_that("filter_low_counts drops low genes and keeps the expressed ones", {
+  d <- make_demo_counts(); g <- paste(d$meta$Genotype, d$meta$Condition)
+  m <- d$counts; m[1:50, ] <- 0
+  k <- filter_low_counts(m, g)
+  expect_length(k, nrow(m)); expect_false(any(k[1:50])); expect_true(sum(k) > 100)
+})
+
+test_that("norm_counts returns a log matrix with one factor per sample for every method", {
+  skip_if_not_installed("edgeR")
+  d <- make_demo_counts(); m <- d$counts[filter_low_counts(d$counts, d$meta$Condition), ]
+  for (meth in c("TMM", "RLE", "upperquartile", "none")) {
+    r <- norm_counts(m, meth)
+    expect_equal(ncol(r$values), ncol(m)); expect_length(r$factors, ncol(m)); expect_true(all(is.finite(r$values)))
+  }
+  skip_if_not_installed("DESeq2")
+  for (meth in c("MOR", "VST")) expect_equal(ncol(norm_counts(m, meth)$values), ncol(m))
+  g <- setNames(d$meta$Condition, d$meta$Sample)
+  expect_s3_class(plot_rle(norm_counts(m, "TMM")$values, g), "ggplot")
 })

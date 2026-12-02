@@ -4,8 +4,7 @@ INPUT_MODES <- c("Count table (genes x samples)" = "counts",
                  "STAR ReadsPerGene files" = "star",
                  "Salmon output (zip of the sample folders)" = "salmon_zip",
                  if (isTRUE(getOption("parnassus.local_paths", interactive()))) c("Salmon output (local folder)" = "salmon_dir"),
-                 "Pre-normalised table (CPM / TPM / log)" = "norm",
-                 "Legacy: proteomics table" = "protein")
+                 "Pre-normalised table (CPM / TPM / log)" = "norm")
 
 tab_data <- function() {
   tabPanel("1. Data & QC",

@@ -1,162 +1,105 @@
-# ======================= 2. NORMALIZATION =======================
-norm_cache   <- reactiveVal(NULL)
-bench_sel    <- reactiveVal(character(0))
-report_pages <- reactiveVal(NULL)   # PNG pages of the NormalyzerDE PDF report
-report_pdf   <- reactiveVal(NULL)
+# ======================= 2. FILTER & NORMALIZE (raw counts) =======================
+# State (declared in server_data.R): cnt_filt = filtered raw counts, nf_rv = result of norm_counts().
+# filt_rv / norm_rv hold the matching log2 matrices, so every later tab keeps using final_expr().
 
-# ---- "is normalization needed?" as compact cards ----
-output$norm_need_ui <- renderUI({
-  m <- norm_input()
-  res <- tryCatch(qc_normalization_need(m, verbose = FALSE), error = function(e) NULL)
-  validate(need(!is.null(res), "Could not compute the diagnostics for this matrix."))
-  lvl <- function(x, lo, hi) if (x < lo) "low" else if (x < hi) "moderate" else "high"
-  col <- c(low = "#5cb85c", moderate = "#f0ad4e", high = "#d9534f")
-  card <- function(title, value, level, hint)
-    div(style = "flex:1 1 220px; border:1px solid #ddd; border-radius:6px; padding:10px;",
-        div(style = "font-size:12px; color:#777;", title),
-        div(style = "font-size:24px; font-weight:600;", value),
-        tags$span(class = "label", style = paste0("background:", col[[level]], ";"), toupper(level)),
-        div(style = "font-size:12px; color:#555; margin-top:6px;", hint))
-  cm <- res$cor_median_missing
-  cl <- if (is.na(cm)) "low" else if (abs(cm) < 0.4) "low" else if (abs(cm) < 0.6) "moderate" else "high"
-  verdict_level <- if (all(c(lvl(res$median_range, .2, .5), lvl(res$iqr_range, .1, .25), cl) == "low")) "low"
-                   else if (any(c(lvl(res$median_range, .2, .5), lvl(res$iqr_range, .1, .25), cl) == "high")) "high" else "moderate"
+output$norm_side_ui <- renderUI({
+  app_gen()
+  if (!count_mode())
+    return(helpText("This tab needs raw counts. Your input type is a pre-normalised table, which is used as it is."))
   tagList(
-    div(style = paste0("border-left:6px solid ", col[[verdict_level]], "; background:#f8f8f8; padding:10px 14px; margin-bottom:12px;"),
-        strong("Verdict: "), res$decision),
-    div(style = "display:flex; flex-wrap:wrap; gap:12px;",
-      card("Spread of sample medians", sprintf("%.2f log2", res$median_range),
-           lvl(res$median_range, .2, .5), sprintf("= %.2f-fold between the extreme samples", res$median_fold_change_equivalent)),
-      card("Spread of sample IQRs", sprintf("%.2f", res$iqr_range), lvl(res$iqr_range, .1, .25),
-           "Differences in distribution width"),
-      card("Median vs missingness", if (is.na(cm)) "n/a" else sprintf("r = %.2f", cm), cl,
-           "Samples with lower medians tend to have more missing values")),
-    tags$button(type = "button", class = "btn btn-default btn-sm", style = "margin-top:12px;",
-                `data-toggle` = "collapse", `data-target` = "#norm_interp", "Full interpretation"),
-    div(id = "norm_interp", class = "collapse", style = "margin-top:8px;",
-        tags$pre(style = "white-space:pre-wrap;", res$interpretation)))
+    h4("A. Low-count filter"),
+    helpText("Keeps genes with enough counts in at least as many samples as the smallest group (edgeR filterByExpr)."),
+    numericInput("flt_min_count", "Min count (in the CPM-equivalent)", 10, min = 0, step = 1),
+    numericInput("flt_min_total", "Min total count over all samples", 15, min = 0, step = 5),
+    numericInput("flt_min_prop", "Min proportion (groups larger than 10)", 0.7, min = 0.1, max = 1, step = 0.05),
+    actionButton("run_cnt_filter", "Apply filter", class = "btn-primary"),
+    actionButton("reset_cnt_filter", "Remove filter"),
+    textOutput("cnt_filter_msg"),
+    hr(),
+    h4("B. Normalization"),
+    selectInput("norm_method", "Method", NORM_CHOICES),
+    uiOutput("norm_note_ui"),
+    actionButton("apply_norm", "Normalize", class = "btn-success"),
+    actionButton("reset_norm", "Remove normalization"))
 })
 
-# ---- NormalyzerDE in a background process (so it can be stopped) ----
-# on_fail(reason) is called when NormalyzerDE cannot run (typically: too many missing values)
-run_norm_job <- function(after, on_fail = NULL) {
-  m <- norm_input(); md <- sample_meta()[colnames(m), , drop = FALSE]
-  is_log <- isTRUE(input$norm_is_log)
-  key <- paste(stage_key(m), is_log); cache <- norm_cache()
-  if (!is.null(cache) && identical(cache$key, key)) { after(cache); return(invisible()) }
-  norm_skip_msg(character(0))
-  out <- file.path(session_tmp, paste0("normalyzer_", format(Sys.time(), "%H%M%S")))
-  lin <- if (is_log) 2^m else m                      # linear scale in; NormalyzerDE returns log2
-  start_job("NormalyzerDE", "run_normalyzerDE",
-    list(lin, md, noLogTransform = FALSE, sample_col = "Sample", group_col = "Group",
-         jobName = "norm", outputDir = out, keep_input_files = TRUE),
-    on_done = function(res) {
-      files <- list.files(out, pattern = "-normalized\\.txt$", recursive = TRUE, full.names = TRUE)
-      mats <- lapply(files, read_norm_file, ids = rownames(m), samples = colnames(m))
-      names(mats) <- sub("-normalized\\.txt$", "", basename(files))
-      mats <- mats[!vapply(mats, is.null, logical(1))]
-      if (!length(mats)) stop("No normalised matrices could be read from: ", out)
-      cache <- list(key = key, dir = out, mats = mats, input = if (is_log) m else safe_log2(m))
-      norm_cache(cache)
-      # NormalyzerDE report -> page images (fallback: embedded PDF)
-      pdfs <- list.files(out, pattern = "\\.pdf$", recursive = TRUE, full.names = TRUE)
-      report_pdf(if (length(pdfs)) pdfs[1] else NULL); report_pages(NULL)
-      if (length(pdfs)) {
-        addResourcePath("normrep", dirname(pdfs[1]))
-        if (requireNamespace("pdftools", quietly = TRUE)) {
-          pg <- tryCatch({
-            n <- pdftools::pdf_info(pdfs[1])$pages
-            pdftools::pdf_convert(pdfs[1], format = "png", dpi = 90, pages = seq_len(n),
-                                  filenames = file.path(dirname(pdfs[1]), sprintf("report_page_%03d.png", seq_len(n))),
-                                  verbose = FALSE)
-          }, error = function(e) NULL)
-          report_pages(pg)
-        }
-      }
-      after(cache)
-    },
-    on_fail = on_fail)
-}
+output$norm_note_ui <- renderUI({ req(input$norm_method); helpText(NORM_NOTES[[input$norm_method]]) })
 
-observeEvent(input$run_norm_bench, {
-  run_norm_job(function(cache) updateTabsetPanel(session, "norm_tabs", selected = "Benchmark"),
-               on_fail = function(why) {
-                 norm_skip_msg("Normalization skipped: too many missing values")
-                 showNotification(paste0("Normalization skipped: too many missing values. The data stay as they are. (",
-                                         substr(why, 1, 150), ")"), type = "warning", duration = 12)
-               })
+output$norm_main_ui <- renderUI({
+  app_gen()
+  if (!count_mode()) return(NULL)
+  tabsetPanel(id = "norm_tabs",
+    tabPanel("Filtering", br(), uiOutput("flt_preview_msg"), plotOutput("flt_plot", height = "380px")),
+    tabPanel("Normalization diagnostics", br(), uiOutput("nm_msg"),
+      fluidRow(column(6, plotOutput("rle_before", height = "320px")), column(6, plotOutput("rle_after", height = "320px"))),
+      fluidRow(column(6, plotOutput("den_before", height = "300px")), column(6, plotOutput("den_after", height = "300px"))),
+      h5("Library sizes and scaling factors"), tableOutput("nm_table"),
+      downloadButton("dl_nm_table", "CSV", class = "btn-xs")))
 })
 
-output$norm_bench_ui <- renderUI({
-  validate(need(!is.null(norm_cache()), "Press 'Run benchmark' (all methods are evaluated)."))
-  uiOutput("norm_report_ui")
+# ---- filter ----
+cnt_input <- reactive({ req(count_mode()); cnt_filt() %||% counts_aligned() })
+flt_keep <- reactive({
+  req(count_mode()); cn <- counts_aligned()
+  g <- sample_meta()[colnames(cn), "Group"]
+  mc <- input$flt_min_count; mt <- input$flt_min_total; mp <- input$flt_min_prop
+  req(is.numeric(mc), is.numeric(mt), is.numeric(mp), !is.na(mc), !is.na(mt), !is.na(mp))
+  filter_low_counts(cn, g, mc, mt, mp)
 })
-
-output$norm_report_ui <- renderUI({
-  pg <- report_pages(); pdf <- report_pdf()
-  if (!is.null(pg) && length(pg))
-    return(tagList(
-      downloadButton("dl_norm_report", "Download PDF report"), br(), br(),
-      div(style = "display:grid; grid-template-columns:1fr; gap:8px;",
-          lapply(pg, function(f) tags$img(src = paste0("normrep/", basename(f)),
-                                          style = "width:100%; border:1px solid #ddd;")))))
-  if (!is.null(pdf))
-    return(tagList(downloadButton("dl_norm_report", "Download PDF report"), br(), br(),
-                   tags$iframe(src = paste0("normrep/", basename(pdf)), width = "100%", height = "800px",
-                               style = "border:1px solid #ddd;")))
-  helpText("NormalyzerDE did not produce a PDF report.")
+output$flt_preview_msg <- renderUI({
+  k <- flt_keep()
+  helpText(sprintf("With these settings %d of %d genes (%.0f%%) would be kept.", sum(k), length(k), 100 * mean(k)))
 })
+output$flt_plot <- renderPlot({ plot_filter_density(counts_aligned(), flt_keep()) }, res = 100)
 
-output$dl_norm_report <- downloadHandler("NormalyzerDE_report.pdf", function(file) file.copy(report_pdf(), file))
+observeEvent(input$run_cnt_filter, {
+  tryCatch({
+    cn <- counts_aligned(); keep <- flt_keep()
+    if (sum(keep) < 10) stop("Fewer than 10 genes would remain: relax the thresholds.")
+    cf <- cn[keep, , drop = FALSE]
+    cnt_filt(cf); filt_rv(counts_to_logcpm(cf)); norm_rv(NULL); nf_rv(NULL); norm_label(NULL)
+    filter_msg(sprintf("Kept %d of %d genes.", nrow(cf), nrow(cn)))
+  }, error = function(e) showNotification(conditionMessage(e), type = "error"))
+})
+observeEvent(input$reset_cnt_filter, {
+  cnt_filt(NULL); filt_rv(NULL); norm_rv(NULL); nf_rv(NULL); norm_label(NULL); filter_msg("Filter removed.")
+})
+output$cnt_filter_msg <- renderText(filter_msg())
 
-# ---- apply one method ----
+# ---- normalization ----
 observeEvent(input$apply_norm, {
-  choice <- input$norm_choice
-  finish <- function() {
-    imp_rv(NULL); imp_label(NULL)
-    updateTabsetPanel(session, "norm_tabs", selected = "Applied result")
-  }
-  if (choice == "none") {
-    norm_rv(norm_input()); norm_label("none"); finish()
-  } else {
-    run_norm_job(function(cache) {
-      nm <- names(cache$mats)[tolower(names(cache$mats)) == tolower(choice)]
-      if (!length(nm)) stop("Method '", choice, "' was not produced by NormalyzerDE.")
-      norm_rv(cache$mats[[nm[1]]]); norm_label(nm[1]); finish()
-    }, on_fail = function(why) {
-      # try first; on error keep the data as they are and let the pipeline continue
-      norm_rv(norm_input()); norm_label("skipped (too many missing values)")
-      norm_skip_msg("Normalization skipped: too many missing values")
-      showNotification(paste0("Normalization skipped: too many missing values. The data are kept as they are and the pipeline continues. (",
-                              substr(why, 1, 150), ")"), type = "warning", duration = 12)
-      finish()
-    })
-  }
+  req(count_mode())
+  withProgress(message = "Normalizing...", value = 0.5, {
+    r <- tryCatch(norm_counts(cnt_input(), input$norm_method), error = function(e) e)
+  })
+  if (inherits(r, "error")) return(showNotification(paste("Normalization:", conditionMessage(r)), type = "error", duration = NULL))
+  nf_rv(r); norm_rv(r$values); norm_label(names(NORM_CHOICES)[match(r$method, NORM_CHOICES)])
 })
+observeEvent(input$reset_norm, { nf_rv(NULL); norm_rv(NULL); norm_label(NULL) })
 
-output$norm_applied_txt <- renderText({
-  if (is.null(norm_rv())) "No normalization applied yet." else paste("Applied:", norm_label())
+# ---- diagnostics ----
+output$nm_msg <- renderUI({
+  r <- nf_rv()
+  if (is.null(r)) helpText("Left: library-size-corrected values. Choose a method and press 'Normalize' to see the effect on the right.")
+  else helpText(paste0("Applied: ", norm_label(), ". Values are on the scale: ", r$scale, ". ", r$note))
 })
-output$norm_after_plot <- renderPlot({
-  post <- norm_rv(); req(post); pre <- norm_input(); md <- sample_meta()
-  long <- function(m, stage) data.frame(
-    Stage = stage, Sample = factor(rep(colnames(m), each = nrow(m)), levels = colnames(post)),
-    Group = rep(md[colnames(m), "Group"], each = nrow(m)), Value = as.vector(m))
-  df <- rbind(long(pre[, colnames(post), drop = FALSE], "Before normalization"),
-              long(post, paste("After:", norm_label())))
-  df$Stage <- factor(df$Stage, levels = unique(df$Stage))
-  # no normalization: before == after, so show only the un-normalized boxplot
-  if (grepl("^(none|skipped)", norm_label())) df <- df[df$Stage == "Before normalization", ]
-  ggplot(df, aes(Sample, Value, fill = Group)) + geom_boxplot(outlier.size = 0.3, linewidth = 0.3) +
-    facet_wrap(~Stage, ncol = 2, scales = "free_y") +
-    scale_fill_manual(values = group_colors_all()) + labs(y = "log2 intensity") +
-    theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 7),
-                                     legend.position = "top")
+before_vals <- reactive(counts_to_logcpm(cnt_input()))
+output$rle_before <- renderPlot(plot_rle(before_vals(), grp_vec(), group_colors_all(), "Before (log2 CPM)"), res = 100)
+output$den_before <- renderPlot(plot_norm_density(before_vals(), grp_vec(), group_colors_all(), "Before (log2 CPM)", "log2 CPM"), res = 100)
+output$rle_after <- renderPlot({
+  r <- nf_rv(); validate(need(!is.null(r), "Not normalized yet."))
+  plot_rle(r$values, grp_vec(), group_colors_all(), paste("After:", norm_label()))
 }, res = 100)
-
-# ---- skip: keep the data as they are and go straight to the imputation tab ----
-observeEvent(input$skip_norm, {
-  norm_rv(norm_input()); norm_label("skipped")
-  imp_rv(NULL); imp_label(NULL)
-  updateNavbarPage(session, "nav", selected = "3. Imputation")
+output$den_after <- renderPlot({
+  r <- nf_rv(); validate(need(!is.null(r), "Not normalized yet."))
+  plot_norm_density(r$values, grp_vec(), group_colors_all(), paste("After:", norm_label()), r$scale)
+}, res = 100)
+nm_tbl <- reactive({
+  cn <- cnt_input(); d <- data.frame(Sample = colnames(cn), Group = unname(grp_vec()[colnames(cn)]),
+                                     LibrarySize = colSums(cn), stringsAsFactors = FALSE)
+  r <- nf_rv()
+  if (!is.null(r)) { d$Factor <- unname(r$factors[d$Sample]); if (all(is.finite(d$Factor))) d$EffectiveLibrarySize <- d$LibrarySize * d$Factor }
+  d
 })
+output$nm_table <- renderTable(nm_tbl(), digits = 3)
+output$dl_nm_table <- downloadHandler("normalization_factors.csv", function(file) utils::write.csv(nm_tbl(), file, row.names = FALSE))

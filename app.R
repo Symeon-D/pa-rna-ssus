@@ -1,6 +1,6 @@
 # ==========================================================
 # Pa-RNA-ssus
-#   1 Data & QC | 2 Normalization | 3 Imputation |
+#   1 Data & QC | 2 Filter & normalize | 3 Batch & SVA |
 #   4 Differential analysis (+ subsets) | 5 Heatmap | 6 Pathway enrichment
 # Folder layout: app.R, parts/ (UI + server pieces), functions/ (analysis functions)
 # NOTE: the folder must NOT be called R/ - Shiny would auto-source it before input/output exist.
@@ -39,7 +39,6 @@ make_resettable <- function(tab, id) {
   list(tab = tab, body = body)
 }
 RT <- list(body_norm    = make_resettable(tab_norm(),    "body_norm"),
-           body_impute  = make_resettable(tab_impute(),  "body_impute"),
            body_sva     = make_resettable(tab_sva(),     "body_sva"),
            body_de      = make_resettable(tab_de(),      "body_de"),
            body_heatmap = make_resettable(tab_heatmap(), "body_heatmap"),
@@ -109,7 +108,7 @@ PARNASSUS_JS <- sprintf("
 ui <- navbarPage(
   "Pa-RNA-ssus", id = "nav", windowTitle = "Pa-RNA-ssus",
   header = tags$head(tags$style(HTML(PARNASSUS_CSS)), tags$script(HTML(PARNASSUS_JS))),
-  tab_data(), RT$body_norm$tab, RT$body_impute$tab, RT$body_sva$tab, RT$body_de$tab, RT$body_heatmap$tab, RT$body_ora$tab,
+  tab_data(), RT$body_norm$tab, RT$body_sva$tab, RT$body_de$tab, RT$body_heatmap$tab, RT$body_ora$tab,
   footer = div(
     style = paste("position:fixed; right:14px; bottom:14px; z-index:3000; background:#fff;",
                   "border:1px solid #ccc; border-radius:6px; padding:6px 10px;",
@@ -125,7 +124,7 @@ server <- function(input, output, session) {
     i <- id
     output[[i]] <- renderUI({ app_gen(); RT[[i]]$body })
   })
-  for (f in c("server_jobs.R", "server_data.R", "server_norm.R", "server_impute.R", "server_sva.R",
+  for (f in c("server_jobs.R", "server_data.R", "server_norm.R", "server_sva.R",
               "server_de.R", "server_heatmap.R", "server_ora.R", "server_gsea.R", "server_reset.R"))
     source(file.path("parts", f), local = TRUE)
 }

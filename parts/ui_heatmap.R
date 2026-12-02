@@ -27,7 +27,7 @@ $(function() {
 });"
 
 tab_heatmap <- function() {
-  tabPanel("6. Heatmap", tags$script(HTML(MORPH_JS)), sidebarLayout(
+  tabPanel("5. Heatmap", tags$script(HTML(MORPH_JS)), sidebarLayout(
     sidebarPanel(width = 4, style = "max-height: 90vh; overflow-y: auto;",
       div(style = "display:flex; justify-content:space-between; align-items:center;",
           h4("Proteins & samples"),

@@ -1,5 +1,5 @@
 tab_sva <- function() {
-  tabPanel("4. Batch & SVA", sidebarLayout(
+  tabPanel("3. Batch & SVA", sidebarLayout(
     sidebarPanel(width = 3, style = "max-height: 90vh; overflow-y: auto;",
       h4("Variables"),
       helpText("Types are guessed from the sample sheet; change them if needed. 'exclude' removes a variable from every analysis on this page."),
