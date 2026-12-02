@@ -9,7 +9,7 @@ clean_inputs <- function(inp) {
   inp <- inp[order(names(inp))]
   keep <- vapply(names(inp), function(n) {
     v <- inp[[n]]
-    !grepl("^\.|^shiny|^plotly|_rows_|_cell_|_search|_state|_columns|_selected$|^dt_|file|upload|^nav$|^job", n) &&
+    !grepl("^[.]|^shiny|^plotly|_rows_|_cell_|_search|_state|_columns|_selected$|^dt_|file|upload|^nav$|^job", n) &&
       is.atomic(v) && !is.null(v) && length(v) > 0 && length(v) <= 25 && !(inherits(v, "integer") && length(v) == 1 && grepl("^[a-z_]*(btn|go|run|reset|stop|apply|skip|load|dl)[a-z_]*$", n))
   }, logical(1))
   lapply(inp[keep], function(v) if (inherits(v, "Date")) as.character(v) else v)
