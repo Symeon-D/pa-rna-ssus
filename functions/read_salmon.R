@@ -92,14 +92,21 @@ tx2gene_from_orgdb <- function(tx_ids, organism) {
 }
 
 # ---- GENCODE annotation (transcript -> gene id -> gene symbol) ----
-# url of the comprehensive annotation of a release: mouse "M39", human "49"
-gencode_url <- function(organism, release) {
-  rel <- sub("^v", "", trimws(release))
-  if (!organism %in% c("human", "mouse")) stop("GENCODE annotation is available for human and mouse only.")
-  if (!grepl("^M?[0-9]+$", rel)) stop("The GENCODE release must look like 49 (human) or M39 (mouse).")
-  if (organism == "mouse" && !startsWith(rel, "M")) rel <- paste0("M", rel)
-  sprintf("https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_%s/release_%s/gencode.v%s.annotation.gtf.gz",
-          if (organism == "human") "human" else "mouse", rel, rel)
+# The annotation of each release is bundled with the app as a small table (transcript_id, gene_id, gene_name) in
+# data/annotation/gencode_<organism>_<release>.tsv.gz, made once from the GENCODE gtf with build_gencode_annotation().
+GENCODE_DIR <- file.path("data", "annotation")
+gencode_file <- function(organism, release, dir = GENCODE_DIR) file.path(dir, sprintf("gencode_%s_%s.tsv.gz", organism, release))
+gencode_releases <- function(organism, dir = GENCODE_DIR) {
+  rx <- sprintf("^gencode_%s_(.+)\\.tsv\\.gz$", organism)
+  rel <- sub(rx, "\\1", list.files(dir, pattern = rx))
+  rel[order(suppressWarnings(as.numeric(sub("^M", "", rel))), decreasing = TRUE)]
+}
+gencode_tx2gene <- function(organism, release, dir = GENCODE_DIR) {
+  f <- gencode_file(organism, release, dir)
+  if (!file.exists(f)) stop("No bundled GENCODE annotation for ", organism, " release ", release, " (available: ",
+                            paste(gencode_releases(organism, dir), collapse = ", "), ").")
+  d <- utils::read.delim(gzfile(f), stringsAsFactors = FALSE, na.strings = "", colClasses = "character")
+  names(d) <- c("TXNAME", "GENEID", "SYMBOL"); d
 }
 
 # transcript lines of a GENCODE gtf(.gz) -> data frame TXNAME / GENEID / SYMBOL (read in chunks, small memory)
@@ -122,20 +129,14 @@ parse_gencode_gtf <- function(path) {
   d
 }
 
-# downloads (once, then cached) and parses the annotation of a GENCODE release
-gencode_tx2gene <- function(organism, release, cache_dir = tools::R_user_dir("parnassus", "cache"), url = NULL) {
-  release <- sub("^v", "", trimws(release))
-  rds <- file.path(cache_dir, sprintf("gencode_%s_%s.rds", organism, release))
-  if (file.exists(rds)) return(readRDS(rds))
-  url <- url %||% gencode_url(organism, release)
-  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-  gtf <- tempfile(fileext = ".gtf.gz"); on.exit(unlink(gtf), add = TRUE)
-  op <- options(timeout = max(900, getOption("timeout"))); on.exit(options(op), add = TRUE)
-  ok <- tryCatch({ utils::download.file(url, gtf, mode = "wb", quiet = TRUE); TRUE },
-                 error = function(e) stop("Could not download ", url, " (", conditionMessage(e), "). Check the release number and the internet connection."))
+# writes the compact annotation table of a release from its gtf / gtf.gz (the 800+ MB file is read once, in chunks)
+build_gencode_annotation <- function(gtf, organism, release, dir = GENCODE_DIR) {
   d <- parse_gencode_gtf(gtf)
-  saveRDS(d, rds)
-  d
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  f <- gencode_file(organism, release, dir)
+  con <- gzfile(f, "w"); on.exit(close(con))
+  utils::write.table(d, con, sep = "\t", quote = FALSE, row.names = FALSE, na = "")
+  invisible(f)
 }
 
 # gene-level counts straight from quant.genes.sf files (Salmon run with -g), no tximport needed
@@ -152,7 +153,7 @@ read_salmon_genes_sf <- function(files) {
 }
 
 # main reader. tx2gene (optional data frame, 2 columns: transcript, gene) has priority over quant.genes.sf, which has priority over the OrgDb.
-read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL) {
+read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL, gencode_release = NULL) {
   level <- match.arg(level)
   files <- find_salmon_files(dir)
   qc <- read_salmon_qc(files)
@@ -161,14 +162,25 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
   ens <- mean(grepl("^ENS[A-Z]*T[0-9]+\\.[0-9]+$", first_ids)) > 0.5      # only Ensembl versions are stripped (worm ids contain dots)
   src <- NULL; symbol_map <- NULL
   strip <- function(x) if (ens) sub("\\.[0-9]+$", "", x) else x
-  if (!is.null(annot) && is.null(tx2gene) && level == "gene") {            # GENCODE (or any table with TXNAME, GENEID, SYMBOL)
-    all_ids <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, colClasses = c(Name = "character", rep("NULL", 4)))$Name
-    hit <- mean(strip(all_ids) %in% strip(annot$TXNAME))
-    if (hit < 0.5) stop(sprintf("Only %.0f%% of the Salmon transcripts are in the annotation: the release does not match the index used for quantification.", 100 * hit))
+  annot_warn <- NULL
+  if (level == "gene" && is.null(tx2gene) && (!is.null(annot) || !is.null(gencode_release))) {      # GENCODE table (TXNAME, GENEID, SYMBOL)
+    q1 <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, colClasses = c("character", "NULL", "NULL", "NULL", "numeric"))
+    share_of <- function(a) sum(q1[[2]][strip(q1[[1]]) %in% strip(a$TXNAME)]) / max(sum(q1[[2]]), 1)   # share of the reads in annotated transcripts
+    rel <- "custom"
+    if (is.null(annot)) {
+      rels <- if (identical(gencode_release, "auto")) gencode_releases(organism) else gencode_release
+      if (!length(rels)) stop("No GENCODE annotation is bundled for this organism: use the OrgDb or upload a tx2gene table.")
+      best <- NULL
+      for (r in rels) { a <- gencode_tx2gene(organism, r); sh <- share_of(a)
+                        if (is.null(best) || sh > best$sh) best <- list(r = r, a = a, sh = sh) }
+      annot <- best$a; rel <- best$r; hit <- best$sh
+    } else hit <- share_of(annot)
+    if (hit < 0.5) stop(sprintf("Only %.0f%% of the reads of the first sample fall in transcripts of GENCODE %s: that release does not match the index used for quantification. Add the matching release to data/annotation (see README) or upload a tx2gene table.", 100 * hit, rel))
+    if (hit < 0.95) annot_warn <- sprintf("Only %.0f%% of the reads of the first sample belong to transcripts of GENCODE %s: reads of the other transcripts are not counted. The index was probably built from another release.", 100 * hit, rel)
     tx2gene <- data.frame(TXNAME = annot$TXNAME, GENEID = sub("\\.[0-9]+(_PAR_Y)?$", "\\1", annot$GENEID), stringsAsFactors = FALSE)
     sm <- unique(data.frame(g = tx2gene$GENEID, s = annot$SYMBOL, stringsAsFactors = FALSE)); sm <- sm[!is.na(sm$s) & !duplicated(sm$g), ]
     symbol_map <- setNames(sm$s, sm$g)
-    gc_note <- sprintf("GENCODE annotation (%.0f%% of transcripts annotated)", 100 * hit)
+    gc_note <- sprintf("GENCODE %s (%.0f%% of the reads in annotated transcripts)", rel, 100 * hit)
   }
   if (level == "transcript") {
     txi <- tximport::tximport(files, type = "salmon", txOut = TRUE, ignoreTxVersion = ens)
@@ -193,7 +205,7 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
        id_name = if (level == "gene") "Gene" else "Transcript",
        note = sprintf("Salmon: %d samples, %d %s (%s)", ncol(counts), nrow(counts),
                       if (level == "gene") "genes" else "transcripts", src),
-       warnings = salmon_qc_warnings(qc))
+       warnings = c(salmon_qc_warnings(qc), annot_warn))
 }
 
 # optional transcript-to-gene table: 2 columns (transcript, gene), with or without a header row; csv / tsv / txt / xlsx

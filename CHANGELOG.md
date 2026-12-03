@@ -1,9 +1,9 @@
 # Changelog
 
+- Fix: running both SV estimators failed when one found no SV (`cbind(NULL, data.frame)`); engine help text under the engine selector removed.
 ## Revision after first use (unreleased, not yet run)
 - Tab 1 is only for upload and inspection; QC plots and outlier detection moved to tab 2 (QC, filter & normalize).
-- Salmon: GENCODE annotation (human / mouse, default release M39 for mouse) is downloaded once and cached; it gives the transcript-to-gene map
-  and the gene symbols (`functions/read_salmon.R`: `gencode_tx2gene`, `parse_gencode_gtf`). The local-folder input was removed.
+- Salmon: the GENCODE annotation is bundled with the app (`data/annotation/*.tsv.gz`, built from the gtf with `build_gencode_annotation()`; M29 mouse included); the best-matching release is chosen automatically and the share of reads that fall in annotated transcripts is reported. It gives the transcript-to-gene map and the gene symbols. The local-folder input was removed.
 - Expression column names are matched to the sample sheet automatically (`functions/sample_match.R`), e.g. `I01M_ZKRN..._L3` -> `I01M`; the best matching sheet column becomes the sample-name column.
 - Demo data switches the input type to counts. Density legends of the count plots show lines instead of empty boxes.
 - SVA: both number-of-SV estimators can be ticked and run one after the other (SVs get the estimator as suffix).

@@ -27,6 +27,15 @@ shiny::runApp()
 ```
 Folder layout: `app.R`, `parts/` (UI + server per tab; must NOT be named R/), `functions/`, `data/`, `tests/`.
 
+## Gene annotation for Salmon (GENCODE)
+Transcript-to-gene tables are bundled in `data/annotation/gencode_<organism>_<release>.tsv.gz` (about 1 MB each; nothing is downloaded by the app).
+The app picks the release that annotates most of your reads ("auto") or the one you choose. To add a release, make the table once from its
+GENCODE gtf (comprehensive annotation, CHR: `gencode.v<release>.annotation.gtf.gz`) and commit the result:
+```r
+source("functions/read_salmon.R")
+build_gencode_annotation("path/to/gencode.vM39.annotation.gtf.gz", "mouse", "M39")
+```
+
 ## Tests
 ```r
 testthat::test_dir("tests/testthat")

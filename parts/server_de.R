@@ -11,8 +11,7 @@
   output$de_engine_ui <- renderUI({
     app_gen()
     if (!count_mode()) return(helpText("Pre-normalised log values: limma-trend."))
-    tagList(radioButtons("de_engine", "Engine", DE_ENGINES, selected = "voom"),
-            helpText("limma-voom: weights, replicate blocking, F-tests. edgeR: quasi-likelihood F-tests. DESeq2: Wald test for single contrasts (optional shrinkage), likelihood-ratio test for joint F-tests."))
+    radioButtons("de_engine", "Engine", DE_ENGINES, selected = "voom")
   })
 
   # the test options belong to the engine: limma eBayes / treat, edgeR QL F-test / glmTreat, DESeq2 has none (Wald, LRT for F-tests)

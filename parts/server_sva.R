@@ -113,8 +113,10 @@ observeEvent(input$sva_run, {
   # the estimators run one after the other (one background job at a time); the results are merged at the end
   finish <- function() {
     res <- if (length(acc) == 1) acc[[1]] else {
-      sv <- do.call(cbind, lapply(names(acc), function(k) { x <- acc[[k]]$sv
-        if (is.null(x) || !ncol(x)) NULL else stats::setNames(x, paste0(colnames(x), "_", k)) }))
+      parts <- lapply(names(acc), function(k) { x <- acc[[k]]$sv
+        if (is.null(x) || !ncol(x)) NULL else stats::setNames(x, paste0(colnames(x), "_", k)) })
+      parts <- unname(Filter(Negate(is.null), parts))               # an estimator that found no SV leaves nothing to bind (cbind(NULL, df) fails)
+      sv <- if (length(parts)) do.call(cbind, parts) else NULL
       list(sv = sv, n_used = sum(vapply(acc, function(a) as.numeric(a$n_used), numeric(1))), n_est = NA_integer_,
            per = lapply(acc, function(a) c(estimated = a$n_est, computed = a$n_used)))
     }

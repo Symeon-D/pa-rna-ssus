@@ -42,21 +42,23 @@ output$input_ui <- renderUI({
     NULL)
 })
 salmon_opts_ui <- function() {
-  gc <- ORGANISMS[[isolate(input$organism) %||% "mouse"]]$gencode
+  rel <- gencode_releases(isolate(input$organism) %||% "mouse")
   tagList(
   radioButtons("salmon_level", "Summarise to", c("Genes" = "gene", "Transcripts" = "transcript"), inline = TRUE),
-  selectInput("salmon_annot", "Gene annotation", c("GENCODE release (downloaded once, then cached)" = "gencode",
+  selectInput("salmon_annot", "Gene annotation", c(if (length(rel)) c("GENCODE (bundled with the app)" = "gencode"),
                                                   "OrgDb of the organism (Ensembl ids)" = "orgdb"),
-              selected = if (is.na(gc %||% NA)) "orgdb" else "gencode"),
+              selected = if (length(rel)) "gencode" else "orgdb"),
   conditionalPanel("input.salmon_annot == 'gencode'",
-    textInput("gencode_release", "GENCODE release (human e.g. 49, mouse e.g. M39)", gc %||% "")),
+    selectInput("gencode_release", "GENCODE release", c("auto (best match to your files)" = "auto", rel))),
   fileInput("tx2gene_file", "Transcript-to-gene table (optional, overrides the annotation)", width = "100%"),
   actionButton("salmon_go", "(Re)read Salmon files", class = "btn-primary btn-sm"))
 }
 observeEvent(input$organism, {
-  gc <- ORGANISMS[[input$organism]]$gencode
-  updateSelectInput(session, "salmon_annot", selected = if (is.na(gc %||% NA)) "orgdb" else "gencode")
-  if (!is.na(gc %||% NA)) updateTextInput(session, "gencode_release", value = gc)
+  rel <- gencode_releases(input$organism)
+  updateSelectInput(session, "salmon_annot", choices = c(if (length(rel)) c("GENCODE (bundled with the app)" = "gencode"),
+                                                          "OrgDb of the organism (Ensembl ids)" = "orgdb"),
+                    selected = if (length(rel)) "gencode" else "orgdb")
+  updateSelectInput(session, "gencode_release", choices = c("auto (best match to your files)" = "auto", rel))
 }, ignoreInit = TRUE)
 
 output$log2_ui <- renderUI({
@@ -97,14 +99,9 @@ salmon_read <- function(dir) {
   if (!is.null(input$tx2gene_file)) t2g <- tryCatch(read_tx2gene(input$tx2gene_file$datapath, input$tx2gene_file$name), error = function(e) e)
   if (inherits(t2g, "error")) return(showNotification(paste("tx2gene table:", conditionMessage(t2g)), type = "error", duration = NULL))
   withProgress(message = "Reading Salmon files...", value = 0.3, {
-    annot <- NULL
-    if (is.null(t2g) && identical(input$salmon_annot, "gencode") && (input$salmon_level %||% "gene") == "gene") {
-      setProgress(detail = "GENCODE annotation (first use: download of ~50 MB)")
-      annot <- tryCatch(gencode_tx2gene(input$organism, input$gencode_release %||% ""), error = function(e) e)
-      if (inherits(annot, "error")) return(showNotification(paste("GENCODE:", conditionMessage(annot)), type = "error", duration = NULL))
-    }
     setProgress(value = 0.6, detail = "tximport")
-    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene", annot = annot),
+    gcr <- if (is.null(t2g) && identical(input$salmon_annot, "gencode")) (input$gencode_release %||% "auto") else NULL
+    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene", gencode_release = gcr),
                   error = function(e) e)
   })
   if (inherits(r, "error")) { salmon_res(NULL); return(showNotification(paste("Salmon:", conditionMessage(r)), type = "error", duration = NULL)) }
