@@ -1,5 +1,6 @@
 # Changelog
 
+- Mouse GENCODE M39 annotation added (from the chr_patch_hapl_scaff gff3): it covers 100% of the reads and all 480,180 transcripts of the first Salmon sample. The builder reads gtf and gff3.
 - Fix: running both SV estimators failed when one found no SV (`cbind(NULL, data.frame)`); engine help text under the engine selector removed.
 ## Revision after first use (unreleased, not yet run)
 - Tab 1 is only for upload and inspection; QC plots and outlier detection moved to tab 2 (QC, filter & normalize).

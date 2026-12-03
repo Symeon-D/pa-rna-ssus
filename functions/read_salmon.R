@@ -109,7 +109,7 @@ gencode_tx2gene <- function(organism, release, dir = GENCODE_DIR) {
   names(d) <- c("TXNAME", "GENEID", "SYMBOL"); d
 }
 
-# transcript lines of a GENCODE gtf(.gz) -> data frame TXNAME / GENEID / SYMBOL (read in chunks, small memory)
+# transcript lines of a GENCODE gtf or gff3 (.gz) -> data frame TXNAME / GENEID / SYMBOL (read in chunks, small memory)
 parse_gencode_gtf <- function(path) {
   con <- if (grepl("\\.gz$", path)) gzfile(path, "rt") else file(path, "rt"); on.exit(close(con))
   out <- list()
@@ -119,8 +119,9 @@ parse_gencode_gtf <- function(path) {
     x <- x[!startsWith(x, "#") & grepl("\ttranscript\t", x, fixed = TRUE)]
     if (!length(x)) next
     at <- sub("^([^\t]*\t){8}", "", x)
-    get <- function(key) { has <- grepl(paste0(key, ' "'), at, fixed = TRUE)
-                           ifelse(has, sub(paste0('.*', key, ' "([^"]+)".*'), "\\1", at), NA_character_) }
+    get <- function(key) {                                   # gtf: key "value";   gff3: key=value;
+      v <- ifelse(grepl(paste0(key, ' "'), at, fixed = TRUE), sub(paste0('.*', key, ' "([^"]+)".*'), "\1", at), NA_character_)
+      ifelse(is.na(v) & grepl(paste0(key, "="), at, fixed = TRUE), sub(paste0(".*(^|;)", key, "=([^;]*).*"), "\2", at), v) }
     out[[length(out) + 1]] <- data.frame(TXNAME = get("transcript_id"), GENEID = get("gene_id"), SYMBOL = get("gene_name"),
                                          stringsAsFactors = FALSE)
   }
