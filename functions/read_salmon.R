@@ -188,12 +188,14 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
     src <- "transcript level"
   } else if (!is.null(tx2gene)) {
     tx2gene <- as.data.frame(tx2gene)[, 1:2]; names(tx2gene) <- c("TXNAME", "GENEID")
+    tx2gene$TXNAME <- strip(as.character(tx2gene$TXNAME))      # tximport strips the versions of the files only (older versions): do the table too
     txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene, ignoreTxVersion = ens)
     src <- if (!is.null(symbol_map)) gc_note else "uploaded tx2gene"
   } else if (!is.null(gs <- read_salmon_genes_sf(files))) {
     txi <- gs; src <- "quant.genes.sf"
   } else {
     t2g <- tx2gene_from_orgdb(first_ids, organism)
+    t2g[[1]] <- strip(as.character(t2g[[1]]))
     txi <- tximport::tximport(files, type = "salmon", tx2gene = t2g, ignoreTxVersion = ens)
     src <- paste("OrgDb", ORGANISMS[[organism]]$orgdb)
   }
