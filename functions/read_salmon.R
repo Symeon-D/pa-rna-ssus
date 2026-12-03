@@ -120,8 +120,8 @@ parse_gencode_gtf <- function(path) {
     if (!length(x)) next
     at <- sub("^([^\t]*\t){8}", "", x)
     get <- function(key) {                                   # gtf: key "value";   gff3: key=value;
-      v <- ifelse(grepl(paste0(key, ' "'), at, fixed = TRUE), sub(paste0('.*', key, ' "([^"]+)".*'), "\1", at), NA_character_)
-      ifelse(is.na(v) & grepl(paste0(key, "="), at, fixed = TRUE), sub(paste0(".*(^|;)", key, "=([^;]*).*"), "\2", at), v) }
+      v <- ifelse(grepl(paste0(key, ' "'), at, fixed = TRUE), sub(paste0('.*', key, ' "([^"]+)".*'), "\\1", at), NA_character_)
+      ifelse(is.na(v) & grepl(paste0(key, "="), at, fixed = TRUE), sub(paste0(".*(^|;)", key, "=([^;]*).*"), "\\2", at), v) }
     out[[length(out) + 1]] <- data.frame(TXNAME = get("transcript_id"), GENEID = get("gene_id"), SYMBOL = get("gene_name"),
                                          stringsAsFactors = FALSE)
   }
