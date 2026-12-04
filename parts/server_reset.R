@@ -1,6 +1,7 @@
 # ======================= RESET WHEN NEW DATA ARRIVES =======================
 # Loaded last: clears every downstream result when the data source changes.
-observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$salmon_go, input$input_mode, input$meta_file, input$load_demo),
+observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$input_mode, input$meta_file, input$load_demo,
+                  input$salmon_level, input$salmon_annot, input$gencode_release, input$tx2gene_file),
              ignoreInit = TRUE, {
   if (!is.null(job$proc) && job$proc$is_alive()) { job$stopped <- TRUE; job$proc$kill_tree() }
   filt_rv(NULL); norm_rv(NULL); imp_rv(NULL); norm_label(NULL); imp_label(NULL); filter_msg("")
@@ -38,6 +39,6 @@ observeEvent(list(excluded(), excl_gene()), ignoreInit = TRUE, {
       showNotification(paste0("Warning: group(s) with fewer than 2 samples: ", paste(small, collapse = ", ")), type = "warning", duration = 10)
   }
 })
-observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$salmon_go, input$input_mode, input$meta_file, input$load_demo), ignoreInit = TRUE, {
+observeEvent(list(input$expr_file, input$star_files, input$salmon_zip, input$input_mode, input$meta_file, input$load_demo), ignoreInit = TRUE, {
   excluded(character(0)); out_res(NULL); norm_skip_msg(character(0)); excl_gene_rv(list(src = NULL, names = character(0)))
 })

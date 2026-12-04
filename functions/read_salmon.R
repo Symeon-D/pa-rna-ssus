@@ -153,19 +153,34 @@ read_salmon_genes_sf <- function(files) {
   list(counts = cnt, abundance = tpm, length = NULL)
 }
 
-# main reader. tx2gene (optional data frame, 2 columns: transcript, gene) has priority over quant.genes.sf, which has priority over the OrgDb.
-read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL, gencode_release = NULL) {
-  level <- match.arg(level)
+# Salmon is read ONCE (read_salmon_raw: transcript-level matrices + QC files); the options (genes / transcripts, annotation,
+# release, tx2gene) are then applied in memory by salmon_summarise(), so changing them never reads the files again.
+read_salmon_raw <- function(dir) {
   files <- find_salmon_files(dir)
   qc <- read_salmon_qc(files)
   if (!requireNamespace("tximport", quietly = TRUE)) stop("The 'tximport' package is not installed.")
-  first_ids <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, nrows = 300)$Name
+  q1 <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, colClasses = c("character", "NULL", "NULL", "NULL", "numeric"))
+  txi <- tximport::tximport(files, type = "salmon", txOut = TRUE)
+  for (k in c("counts", "abundance", "length")) colnames(txi[[k]]) <- names(files)
+  list(txi = txi, qc = qc, q1 = q1, genes_sf = read_salmon_genes_sf(files), first_ids = rownames(txi$counts)[seq_len(min(300, nrow(txi$counts)))])
+}
+
+# raw: result of read_salmon_raw. tx2gene (optional data frame) has priority over the GENCODE table, then quant.genes.sf, then the OrgDb.
+salmon_summarise <- function(raw, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL, gencode_release = NULL) {
+  level <- match.arg(level)
+  txi0 <- raw$txi; qc <- raw$qc; q1 <- raw$q1; first_ids <- raw$first_ids
   ens <- mean(grepl("^ENS[A-Z]*T[0-9]+\\.[0-9]+$", first_ids)) > 0.5      # only Ensembl versions are stripped (worm ids contain dots)
-  src <- NULL; symbol_map <- NULL
+  src <- NULL; symbol_map <- NULL; annot_warn <- NULL
   strip <- function(x) if (ens) sub("\\.[0-9]+$", "", x) else x
-  annot_warn <- NULL
+  tx_level <- function() { x <- txi0; for (k in c("counts", "abundance", "length")) rownames(x[[k]]) <- strip(rownames(x[[k]])); x }
+  to_gene <- function(t2g) {
+    t2g <- as.data.frame(t2g)[, 1:2]; names(t2g) <- c("TXNAME", "GENEID")
+    t2g$TXNAME <- strip(as.character(t2g$TXNAME)); t2g <- t2g[!duplicated(t2g$TXNAME), ]
+    x <- tx_level()
+    if (!any(rownames(x$counts) %in% t2g$TXNAME)) stop("None of the transcripts of the quantification files is in the first column of the tx2gene table: use the annotation that matches the index.")
+    tximport::summarizeToGene(x, t2g, ignoreTxVersion = FALSE)
+  }
   if (level == "gene" && is.null(tx2gene) && (!is.null(annot) || !is.null(gencode_release))) {      # GENCODE table (TXNAME, GENEID, SYMBOL)
-    q1 <- utils::read.delim(files[[1]], stringsAsFactors = FALSE, colClasses = c("character", "NULL", "NULL", "NULL", "numeric"))
     share_of <- function(a) sum(q1[[2]][strip(q1[[1]]) %in% strip(a$TXNAME)]) / max(sum(q1[[2]]), 1)   # share of the reads in annotated transcripts
     rel <- "custom"
     if (is.null(annot)) {
@@ -184,23 +199,17 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
     gc_note <- sprintf("GENCODE %s (%.0f%% of the reads in annotated transcripts)", rel, 100 * hit)
   }
   if (level == "transcript") {
-    txi <- tximport::tximport(files, type = "salmon", txOut = TRUE, ignoreTxVersion = ens)
-    src <- "transcript level"
+    txi <- tx_level(); src <- "transcript level"
   } else if (!is.null(tx2gene)) {
-    tx2gene <- as.data.frame(tx2gene)[, 1:2]; names(tx2gene) <- c("TXNAME", "GENEID")
-    tx2gene$TXNAME <- strip(as.character(tx2gene$TXNAME))      # tximport strips the versions of the files only (older versions): do the table too
-    txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene, ignoreTxVersion = ens)
+    txi <- to_gene(tx2gene)
     src <- if (!is.null(symbol_map)) gc_note else "uploaded tx2gene"
-  } else if (!is.null(gs <- read_salmon_genes_sf(files))) {
-    txi <- gs; src <- "quant.genes.sf"
+  } else if (!is.null(raw$genes_sf)) {
+    txi <- raw$genes_sf; src <- "quant.genes.sf"
   } else {
-    t2g <- tx2gene_from_orgdb(first_ids, organism)
-    t2g[[1]] <- strip(as.character(t2g[[1]]))
-    txi <- tximport::tximport(files, type = "salmon", tx2gene = t2g, ignoreTxVersion = ens)
+    txi <- to_gene(tx2gene_from_orgdb(first_ids, organism))
     src <- paste("OrgDb", ORGANISMS[[organism]]$orgdb)
   }
-  counts <- as.matrix(txi$counts)
-  colnames(counts) <- names(files)
+  counts <- as.matrix(txi$counts); colnames(counts) <- colnames(txi0$counts)
   # draft sample sheet: user fills in Condition / Batch ... in the Sample info table
   draft <- qc[, c("Sample", intersect(c("MappingRate", "ReadsProcessed", "LibraryType", "SalmonVersion"), names(qc))), drop = FALSE]
   draft <- cbind(draft[, "Sample", drop = FALSE], Condition = "unassigned", draft[, -1, drop = FALSE])
@@ -210,6 +219,10 @@ read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("
                       if (level == "gene") "genes" else "transcripts", src),
        warnings = c(salmon_qc_warnings(qc), annot_warn))
 }
+
+# both steps in one call (used by tests and scripts)
+read_salmon_dir <- function(dir, organism = "human", tx2gene = NULL, level = c("gene", "transcript"), annot = NULL, gencode_release = NULL)
+  salmon_summarise(read_salmon_raw(dir), organism, tx2gene, match.arg(level), annot, gencode_release)
 
 # optional transcript-to-gene table: 2 columns (transcript, gene), with or without a header row; csv / tsv / txt / xlsx
 read_tx2gene <- function(path, name = basename(path)) {

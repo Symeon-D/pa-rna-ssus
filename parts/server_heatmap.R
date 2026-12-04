@@ -80,11 +80,11 @@
     mat <- hm_expr()[, cs, drop = FALSE]
     if (identical(input$hm_source, "subset")) {
       sel <- intersect(hm_selected_proteins(), rownames(mat))
-      validate(need(length(sel) > 1, "Select gene set(s) with at least 2 proteins."))
+      validate(need(length(sel) > 1, "Select gene set(s) with at least 2 genes (or switch to 'All genes')."))
       mat <- mat[sel, , drop = FALSE]
     } else if (identical(input$hm_source, "genes")) {
       sel <- intersect(hm_genes(), rownames(mat))                # the user's order is kept
-      validate(need(length(sel) > 1, "Select at least 2 proteins (type, or paste a list)."))
+      validate(need(length(sel) > 1, "Select at least 2 genes (type, or paste a list)."))
       mat <- mat[sel, , drop = FALSE]
     }
     md <- sample_meta()[cs, , drop = FALSE]

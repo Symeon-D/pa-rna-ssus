@@ -382,10 +382,13 @@
       cat("Note: every sample is its own animal (no replicates detected).\n")
   })
 
+  # an empty / invalid fold change means 1 (no threshold)
+  fc_val <- function() { x <- input$de_fc; if (is.null(x) || length(x) != 1 || is.na(x) || x < 1) 1 else x }
+
   # percentage change corresponding to the fold change
   output$de_fc_pct <- renderText({
-    fc <- input$de_fc %||% 1.2
-    if (is.na(fc) || fc < 1) return("")
+    fc <- fc_val()
+    if (fc <= 1) return("")
     sprintf("= +%.1f%% / -%.1f%%", (fc - 1) * 100, (1 - 1 / fc) * 100)
   })
 
@@ -412,14 +415,14 @@
       res <- withProgress(message = paste("Running", if (eng == "trend") "limma-trend" else names(DE_ENGINES)[match(eng, DE_ENGINES)]), value = 0.5,
         run_de_engine(eng, y, d, cm, counts = cnt, norm_factors = nfac,
                       block = if (lim) de_block() else NULL, use_aw = lim && isTRUE(input$de_aw),
-                      test = input$de_test %||% "eBayes", fc = input$de_fc,
+                      test = input$de_test %||% "eBayes", fc = fc_val(),
                       trend = isTRUE(input$de_trend), robust = if (eng == "deseq2") TRUE else isTRUE(input$de_robust),
-                      lfc = log2(input$de_fc), dt_method = input$dt_method %||% "separate",
+                      lfc = log2(fc_val()), dt_method = input$dt_method %||% "separate",
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
                       progress = function(m) setProgress(detail = m)))
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
-      res$lfc <- log2(input$de_fc)                              # fold-change threshold of this run (volcano plots)
+      res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)
       res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
       de_res(res)
       updateTabsetPanel(session, "de_tabs", selected = "Results")
@@ -507,7 +510,7 @@
     req(de_res())
     cn_all <- names(de_res()$tops)                 # every result (incl. global F-test effects)
     cn <- de_res()$single_names                    # volcano plots need a log fold change
-    lfc0 <- isolate(round(log2(input$de_fc), 2))
+    lfc0 <- isolate(round(log2(fc_val()), 2))
     tagList(
       downloadButton("dl_de_all", "All contrasts (CSV)"),
       hr(), h4("Volcano plots"),

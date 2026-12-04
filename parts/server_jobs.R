@@ -38,7 +38,10 @@ job_log_tail <- function(n = 1) {
   if (is.null(job$log) || !file.exists(job$log)) return("")
   x <- tryCatch(readLines(job$log, warn = FALSE), error = function(e) character())
   x <- trimws(x[nzchar(trimws(x))])
-  if (!length(x)) "" else paste(tail(x, n), collapse = " | ")
+  x <- x[!grepl("was built under R version|^Warning message", x)]       # version warnings hide the real error
+  err <- grep("^Error|[Ee]rror in|[Ee]rror:", x)
+  if (length(err)) x <- x[err[1]:length(x)]                              # from the first error line on
+  if (!length(x)) "" else paste(head(x, max(n, 3)), collapse = " | ")
 }
 
 observe({

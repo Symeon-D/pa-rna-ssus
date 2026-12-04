@@ -19,6 +19,13 @@ filter_low_counts <- function(counts, group, min_count = 10, min_total_count = 1
   (rowSums(cpm >= cutoff) >= n - 1e-8) & rowSums(counts) >= min_total_count
 }
 
+# DESeq2 vignette recipe: a gene is kept when it has at least min_count reads in as many samples as the smallest group
+filter_min_group <- function(counts, group, min_count = 10) {
+  counts <- as.matrix(counts); group <- factor(group)
+  if (length(group) != ncol(counts)) stop("group must have one entry per sample.")
+  as.vector(rowSums(counts >= min_count) >= min(table(group)))
+}
+
 NORM_CHOICES <- c("TMM (edgeR)" = "TMM",
                   "RLE (edgeR)" = "RLE",
                   "Upper quartile (edgeR)" = "upperquartile",

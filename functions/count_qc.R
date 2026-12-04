@@ -78,3 +78,59 @@ qc_salmon_fld <- function(qc, groups = NULL, colors = NULL) {
   .qc_fill(ggplot2::ggplot(long, ggplot2::aes(len, p, group = Sample, colour = Group)) + ggplot2::geom_line(linewidth = 0.5) +
              ggplot2::labs(x = "Fragment length (bp)", y = "Fraction of fragments") + ggplot2::theme_bw(), colors, "colour")
 }
+
+# ---------- QC columns of the sample sheet (read counts / percentages from the trimming and mapping steps) ----------
+# numeric columns that look like a percentage or a read count of a pipeline step (names are matched case-insensitively)
+qc_sheet_cols <- function(meta) {
+  num <- names(meta)[vapply(meta, is.numeric, logical(1))]
+  pct <- grep("^pct_|_pct$|percent", num, ignore.case = TRUE, value = TRUE)
+  stages <- c(raw = "raw.*(read|frag)", trimmed = "trim.*(read|frag)", clean = "clean.*(read|frag)", mapped = "^mapped.*(frag|read)|^mapped_")
+  funnel <- Filter(Negate(is.na), vapply(stages, function(rx) { m <- setdiff(grep(rx, num, ignore.case = TRUE, value = TRUE), pct)
+                                                              if (length(m)) m[1] else NA_character_ }, ""))
+  list(pct = pct, funnel = funnel)
+}
+
+# samples beyond median -/+ k MAD (high is bad for rRNA, low is bad for the other percentages)
+qc_sheet_flags <- function(meta, cols, k = 3) {
+  out <- lapply(cols, function(cn) {
+    x <- meta[[cn]]; md <- stats::median(x, na.rm = TRUE); s <- stats::mad(x, na.rm = TRUE)
+    if (!is.finite(s) || s == 0) return(NULL)
+    high <- grepl("rrna|contamin", cn, ignore.case = TRUE)
+    bad <- if (high) x > md + k * s else x < md - k * s
+    bad[is.na(bad)] <- FALSE
+    if (!any(bad)) NULL else data.frame(Sample = rownames(meta)[bad], Column = cn, Value = x[bad], Median = md, stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, out)
+  if (is.null(out)) data.frame(Sample = character(0), Column = character(0), Value = numeric(0), Median = numeric(0)) else out
+}
+
+qc_sheet_pct <- function(meta, cols, groups = NULL, colors = NULL, k = 3) {
+  d <- do.call(rbind, lapply(cols, function(cn) {
+    x <- .qc_df(rownames(meta), groups, colors); x$Value <- meta[[cn]]; x$Column <- cn; x }))
+  lim <- do.call(rbind, lapply(cols, function(cn) {
+    x <- meta[[cn]]; md <- stats::median(x, na.rm = TRUE); s <- stats::mad(x, na.rm = TRUE)
+    if (!is.finite(s) || s == 0) NULL
+    else data.frame(Column = cn, y = md + (if (grepl("rrna|contamin", cn, ignore.case = TRUE)) 1 else -1) * k * s) }))
+  p <- ggplot2::ggplot(d, ggplot2::aes(Sample, Value, fill = Group)) + ggplot2::geom_col() +
+    ggplot2::facet_wrap(~Column, scales = "free_y") + ggplot2::labs(x = NULL, y = NULL) + .qc_theme()
+  if (!is.null(lim)) p <- p + ggplot2::geom_hline(data = lim, ggplot2::aes(yintercept = y), linetype = "dashed", colour = "red")
+  .qc_fill(p, colors)
+}
+
+# read funnel: how many reads are left after every step
+qc_sheet_funnel <- function(meta, cols, groups = NULL, colors = NULL) {
+  d <- do.call(rbind, lapply(names(cols), function(st) {
+    x <- .qc_df(rownames(meta), groups, colors); x$Reads <- meta[[cols[[st]]]] / 1e6; x$Step <- factor(st, levels = names(cols)); x }))
+  ggplot2::ggplot(d, ggplot2::aes(Sample, Reads, fill = Step)) + ggplot2::geom_col(position = "dodge") +
+    ggplot2::labs(x = NULL, y = "Millions (read pairs / fragments)") + .qc_theme()
+}
+
+# depth recorded by the pipeline against the library size of the count table (a sample far off the line deserves a look)
+qc_sheet_depth <- function(meta, col, counts, groups = NULL, colors = NULL) {
+  d <- .qc_df(colnames(counts), groups, colors)
+  d$Depth <- meta[colnames(counts), col] / 1e6; d$Lib <- colSums(counts) / 1e6
+  p <- ggplot2::ggplot(d, ggplot2::aes(Depth, Lib, colour = Group)) + ggplot2::geom_point(size = 2) +
+    ggrepel::geom_text_repel(ggplot2::aes(label = Sample), size = 2.8, show.legend = FALSE, max.overlaps = Inf) +
+    ggplot2::labs(x = paste(col, "(millions)"), y = "Counted reads in the table (millions)") + ggplot2::theme_bw()
+  .qc_fill(p, colors, "colour")
+}

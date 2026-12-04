@@ -267,3 +267,35 @@ test_that("GENCODE gtf parsing and symbol mapping", {
   expect_error(gencode_tx2gene("mouse", "M1", dd), "No bundled")
   expect_equal(ids_to_symbol(c("ENSMUSG1.3", "ENSMUSG9"), "mouse", map = c(ENSMUSG1 = "Abc"))[1], "Abc")
 })
+
+test_that("filter_min_group follows the DESeq2 recipe", {
+  m <- rbind(a = c(20, 20, 20, 20), b = c(20, 0, 0, 0), c = c(0, 0, 11, 12), d = c(5, 5, 5, 5))
+  g <- c("x", "x", "y", "y")
+  expect_equal(filter_min_group(m, g, 10), c(TRUE, FALSE, TRUE, FALSE))
+})
+
+test_that("plot_ma survives an NA fold-change threshold", {
+  tt <- data.frame(Protein = c("g1", "g2"), AveExpr = c(1, 2), logFC = c(1, -1))
+  expect_s3_class(plot_ma(tt, c(g1 = 1, g2 = -1), lfc = NA_real_), "ggplot")
+})
+
+test_that("scale_numeric_cols z-scores large covariates only", {
+  md <- data.frame(a = c(1e7, 2e7, 3e7, 4e7), b = c("x", "y", "x", "y"), stringsAsFactors = FALSE)
+  s <- scale_numeric_cols(md, c("a", "b"))
+  expect_equal(round(mean(s$a), 8), 0); expect_equal(round(sd(s$a), 8), 1); expect_identical(s$b, md$b)
+})
+
+test_that("sample-sheet QC columns are detected and flagged", {
+  md <- data.frame(pct_rRNA = c(2, 3, 2, 40, 3), pct_pass_trim = c(95, 96, 94, 95, 96), raw_read_pairs = 1e7, trimmed_read_pairs = 9e6,
+                   clean_read_pairs = 8e6, mapped_fragments = 7e6, genotype = "wt", row.names = paste0("s", 1:5))
+  cc <- qc_sheet_cols(md)
+  expect_setequal(cc$pct, c("pct_rRNA", "pct_pass_trim")); expect_equal(unname(cc$funnel), c("raw_read_pairs", "trimmed_read_pairs", "clean_read_pairs", "mapped_fragments"))
+  expect_equal(qc_sheet_flags(md, cc$pct)$Sample, "s4")
+})
+
+test_that("read_salmon_raw + salmon_summarise reproduce read_salmon_dir for transcripts", {
+  root <- tempfile(); make_salmon_fixture(root, n_samples = 3)
+  raw <- read_salmon_raw(root)
+  a <- salmon_summarise(raw, "mouse", level = "transcript"); b <- read_salmon_dir(root, "mouse", level = "transcript")
+  expect_equal(a$counts, b$counts)
+})

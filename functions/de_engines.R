@@ -169,6 +169,7 @@ run_de_engine <- function(engine = c("voom", "edger", "deseq2", "trend"), y, des
 # ---------------- plots ----------------
 # MA plot of one contrast: logFC against the average expression, coloured by the decision (-1 / 0 / 1)
 plot_ma <- function(tt, calls, lfc = 0, title = NULL, genes = character(0), label_size = 2.5, grid_lines = FALSE) {
+  if (!is.finite(lfc)) lfc <- 0
   d <- data.frame(gene = tt$Protein, A = tt$AveExpr, M = tt$logFC,
                   call = factor(calls[tt$Protein], levels = c(-1, 0, 1), labels = c("Down", "NS", "Up")), stringsAsFactors = FALSE)
   p <- ggplot2::ggplot(d, ggplot2::aes(A, M, colour = call)) + ggplot2::geom_point(size = 0.8, alpha = 0.6) +

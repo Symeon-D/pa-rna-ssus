@@ -51,7 +51,7 @@ salmon_opts_ui <- function() {
   conditionalPanel("input.salmon_annot == 'gencode'",
     selectInput("gencode_release", "GENCODE release", c("auto (best match to your files)" = "auto", rel))),
   fileInput("tx2gene_file", "Transcript-to-gene table (optional, overrides the annotation)", width = "100%"),
-  actionButton("salmon_go", "(Re)read Salmon files", class = "btn-primary btn-sm"))
+  helpText("The files are read once; changing these options applies them to the loaded data."))
 }
 observeEvent(input$organism, {
   rel <- gencode_releases(input$organism)
@@ -90,37 +90,37 @@ read_fail <- function(what, msg) {
 }
 
 # ---------------- Salmon (zip of the sample folders) ----------------
-salmon_res <- reactiveVal(NULL)
+salmon_raw <- reactiveVal(NULL)         # the quant files, read once (transcript level + QC files)
 salmon_root <- reactiveVal(NULL)
 session$onSessionEnded(function() { r <- isolate(salmon_root()); if (!is.null(r) && grepl("^salmon_", basename(r))) unlink(r, recursive = TRUE) })
 
-salmon_read <- function(dir) {
+# the options (genes / transcripts, annotation, release, tx2gene table) are applied in memory to salmon_raw()
+salmon_res <- reactive({
+  raw <- salmon_raw(); req(raw)
   t2g <- NULL
-  if (!is.null(input$tx2gene_file)) t2g <- tryCatch(read_tx2gene(input$tx2gene_file$datapath, input$tx2gene_file$name), error = function(e) e)
-  if (inherits(t2g, "error")) return(showNotification(paste("tx2gene table:", conditionMessage(t2g)), type = "error", duration = NULL))
-  withProgress(message = "Reading Salmon files...", value = 0.3, {
-    setProgress(value = 0.6, detail = "tximport")
-    gcr <- if (is.null(t2g) && identical(input$salmon_annot, "gencode")) (input$gencode_release %||% "auto") else NULL
-    r <- tryCatch(read_salmon_dir(dir, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene", gencode_release = gcr),
-                  error = function(e) e)
-  })
-  if (inherits(r, "error")) { salmon_res(NULL); return(showNotification(paste("Salmon:", conditionMessage(r)), type = "error", duration = NULL)) }
-  salmon_res(r)
+  if (!is.null(input$tx2gene_file)) {
+    t2g <- tryCatch(read_tx2gene(input$tx2gene_file$datapath, input$tx2gene_file$name), error = function(e) e)
+    if (inherits(t2g, "error")) { showNotification(paste("tx2gene table:", conditionMessage(t2g)), type = "error", duration = NULL); req(FALSE) }
+  }
+  gcr <- if (is.null(t2g) && identical(input$salmon_annot, "gencode")) (input$gencode_release %||% "auto") else NULL
+  r <- tryCatch(salmon_summarise(raw, organism = input$organism, tx2gene = t2g, level = input$salmon_level %||% "gene", gencode_release = gcr),
+                error = function(e) e)
+  if (inherits(r, "error")) { showNotification(paste("Salmon:", conditionMessage(r)), type = "error", duration = NULL); req(FALSE) }
   showNotification(r$note, type = "message")
-}
+  r
+})
 observeEvent(input$salmon_zip, {
   old <- salmon_root(); if (!is.null(old) && grepl("^salmon_", basename(old))) unlink(old, recursive = TRUE)
   td <- tempfile("salmon_")
   ok <- tryCatch({ unzip_salmon(input$salmon_zip$datapath, td); TRUE }, error = function(e) {
     showNotification(paste("Zip file:", conditionMessage(e)), type = "error", duration = NULL); FALSE })
-  if (!ok) { salmon_res(NULL); salmon_root(NULL); return() }
-  salmon_root(td); salmon_read(td)
+  if (!ok) { salmon_raw(NULL); salmon_root(NULL); return() }
+  salmon_root(td)
+  raw <- withProgress(message = "Reading Salmon files...", value = 0.5, tryCatch(read_salmon_raw(td), error = function(e) e))
+  if (inherits(raw, "error")) { salmon_raw(NULL); return(showNotification(paste("Salmon:", conditionMessage(raw)), type = "error", duration = NULL)) }
+  salmon_raw(raw)
 })
-observeEvent(input$salmon_go, {
-  if (!is.null(salmon_root())) salmon_read(salmon_root())
-  else showNotification("Upload the zip file first.", type = "warning")
-})
-observeEvent(input$input_mode, { salmon_res(NULL) }, ignoreInit = TRUE)
+observeEvent(input$input_mode, { salmon_raw(NULL) }, ignoreInit = TRUE)
 
 # ---------------- counts (raw, genes x samples) ----------------
 counts_read <- reactive({
@@ -483,13 +483,19 @@ output$qc_grid_ui <- renderUI({
   cq <- function(title, id) cell(title, plotOutput(paste0("cq_", id), height = "300px"), paste0("dl_cq_", id))
   if (count_mode()) return(tagList(
     fluidRow(column(6, cq("Library size", "lib")), column(6, cq("Genes detected per sample", "det"))),
-    fluidRow(column(6, cq("Count distribution (log2 CPM)", "dens")),
-             column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca"))),
-    fluidRow(column(6, cq("Sample correlation (log2 CPM)", "cor")), column(6, cq("Mean-variance of the counts", "mv"))),
-    if (!is.null(salmon_res()) && in_mode() == "salmon_zip") tagList(
-      hr(), h4("Salmon QC"),
-      fluidRow(column(6, cq("Mapping rate", "smap")), column(6, cq("Fragment length distribution", "sfld"))),
-      div(style = "overflow-x:auto;", tableOutput("salmon_qc_tbl"))),
+    fluidRow(column(6, cq("Count distribution", "dens")), column(6, cq("Relative log expression (RLE)", "rle"))),
+    fluidRow(column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca")), column(6, cq("Sample correlation (log2 CPM)", "cor"))),
+    fluidRow(column(6, cq("Mean-variance of the counts", "mv"))),
+    tags$details(tags$summary("Library sizes and scaling factors"), tableOutput("nm_table"),
+                 downloadButton("dl_nm_table", "CSV", class = "btn-xs")),
+    if (!is.null(salmon_res()) && in_mode() == "salmon_zip") {
+      sq <- salmon_res()$qc; has_map <- any(!is.na(sq$MappingRate)); has_fl <- length(attr(sq, "fld")) > 0
+      tagList(hr(), h4("Salmon QC"),
+        if (has_map || has_fl) fluidRow(if (has_map) column(6, cq("Mapping rate", "smap")), if (has_fl) column(6, cq("Fragment length distribution", "sfld")))
+        else helpText("The zip holds only quant.sf files (no aux_info/meta_info.json or libParams/flenDist.txt), so there is no Salmon QC to plot."),
+        if (has_map) div(style = "overflow-x:auto;", tableOutput("salmon_qc_tbl")))
+    },
+    uiOutput("qc_sheet_ui"),
     hr(), fluidRow(column(6, cell("Venn diagram", plotOutput("qc_venn", height = "330px"), "dl_qc_venn"))),
     uiOutput("venn_regions_ui")))
   tagList(
@@ -538,7 +544,8 @@ output$dl_venn_xlsx <- downloadHandler(
 cnt_plots <- list(
   lib  = function() qc_lib_size(counts_aligned(), grp_vec(), group_colors_all()),
   det  = function() qc_detected_genes(counts_aligned(), grp_vec(), group_colors_all()),
-  dens = function() qc_count_density(counts_aligned(), grp_vec(), group_colors_all()),
+  dens = function() { q <- qc_norm_vals(); plot_norm_density(q$v, grp_vec(), group_colors_all(), q$title, q$xlab) },
+  rle  = function() { q <- qc_norm_vals(); plot_rle(q$v, grp_vec(), group_colors_all(), q$title) },
   cor  = function() qc_sample_cor(qc_matrix(), grp_vec()),
   mv   = function() qc_mean_var(counts_aligned()),
   smap = function() qc_salmon_mapping(salmon_res()$qc[salmon_res()$qc$Sample %in% common(), ], grp_vec(), group_colors_all()),
@@ -549,6 +556,29 @@ for (k in names(cnt_plots)) local({
   output[[paste0("dl_cq_", kk)]] <- downloadHandler(paste0("QC_", kk, ".png"),
     function(file) ggplot2::ggsave(file, cnt_plots[[kk]](), width = 8, height = 5, dpi = 300, bg = "white"))
 })
+# ---- QC columns of the sample sheet (trimming / mapping statistics) ----
+qc_sheet_md <- reactive({ md <- sample_meta(); md[intersect(common(), rownames(md)), , drop = FALSE] })
+output$qc_sheet_ui <- renderUI({
+  cc <- tryCatch(qc_sheet_cols(qc_sheet_md()), error = function(e) NULL)
+  if (is.null(cc) || (!length(cc$pct) && length(cc$funnel) < 2)) return(NULL)
+  tagList(hr(), h4("Sequencing QC (from the sample sheet)"),
+    helpText("Percentages from the trimming / mapping steps with a dashed line at 3 MAD from the median (red = candidate for exclusion), ",
+             "the read funnel, and the recorded depth against the counted reads. Such columns can also be ticked as known technical covariates in the SVA tab."),
+    if (length(cc$pct)) plotOutput("qc_sheet_pct", height = "320px"),
+    if (length(cc$funnel) >= 2) plotOutput("qc_sheet_funnel", height = "300px"),
+    if (length(cc$funnel)) plotOutput("qc_sheet_depth", height = "320px"),
+    uiOutput("qc_sheet_flags_ui"))
+})
+output$qc_sheet_pct <- renderPlot(qc_sheet_pct(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct, grp_vec(), group_colors_all()), res = 100)
+output$qc_sheet_funnel <- renderPlot(qc_sheet_funnel(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$funnel, grp_vec(), group_colors_all()), res = 100)
+output$qc_sheet_depth <- renderPlot({ f <- qc_sheet_cols(qc_sheet_md())$funnel
+  qc_sheet_depth(qc_sheet_md(), f[[length(f)]], counts_aligned(), grp_vec(), group_colors_all()) }, res = 100)
+output$qc_sheet_flags_ui <- renderUI({
+  fl <- qc_sheet_flags(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct)
+  if (!nrow(fl)) helpText("No sample is more than 3 MAD from the median in any percentage column.")
+  else tagList(h5("Samples beyond 3 MAD (candidates for exclusion in the 'Sample info' tab)"), tableOutput("qc_sheet_flags_tbl"))
+})
+output$qc_sheet_flags_tbl <- renderTable(qc_sheet_flags(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct), digits = 2)
 output$salmon_qc_tbl <- renderTable({ q <- salmon_res()$qc; q[q$Sample %in% common(), ] }, digits = 2)
 
 output$qc_bar <- renderImage({ list(src = qc_bar_path(), contentType = "image/png", width = "100%") }, deleteFile = FALSE)
@@ -664,6 +694,12 @@ excl_row_cb <- DT::JS("function(row, data) { $(row).toggleClass('row-excl', Stri
 send_icons <- function(id, hidden, what)
   session$sendCustomMessage("excl_icons", list(id = id, html = as.list(excl_icon_html(hidden, what))))
 
+# a client-side table of every gene is too big for the browser: the most expressed genes are shown (the search works inside them)
+EXPR_DT_ROWS <- 3000
+expr_shown <- function(m) {
+  if (nrow(m) <= EXPR_DT_ROWS) return(m)
+  m[sort(order(rowMeans(m, na.rm = TRUE), decreasing = TRUE)[seq_len(EXPR_DT_ROWS)]), , drop = FALSE]
+}
 expr_df <- function(m) {
   d <- data.frame(excl_icon_html(rownames(m) %in% isolate(excl_gene()), "gene"), rownames(m), m,
                   check.names = FALSE, stringsAsFactors = FALSE)
@@ -673,7 +709,7 @@ expr_df <- function(m) {
 output$expr_dt <- DT::renderDT({
   expr_hdr(); expr_base()
   m <- isolate(expr_raw()); req(m)
-  d <- expr_df(m)
+  d <- expr_df(expr_shown(m))
   DT::datatable(d, rownames = FALSE, selection = "none", escape = -1,
                 editable = list(target = "cell", disable = list(columns = 0)),
                 class = "compact stripe nowrap", callback = DT::JS(paste(header_rename_js("expr_dt"), excl_click_js("expr_dt"), sep = "\n")),
@@ -682,16 +718,21 @@ output$expr_dt <- DT::renderDT({
     DT::formatRound(columns = seq_len(ncol(d))[-(1:2)], digits = 3)
 }, server = FALSE)     # client-side table: the icons are changed in the browser, a server-side redraw would undo them
 proxy_expr <- DT::dataTableProxy("expr_dt")
+output$expr_cap_note <- renderUI({
+  m <- tryCatch(expr_raw(), error = function(e) NULL); req(m)
+  if (nrow(m) > EXPR_DT_ROWS)
+    helpText(sprintf("Showing the %d most expressed of %d genes (the table would be too large for the browser). All genes are used in the analysis.", EXPR_DT_ROWS, nrow(m)))
+})
 
 observeEvent(input$expr_dt_excl, {
-  m <- expr_raw(); nm <- rownames(m)[input$expr_dt_excl$row]; req(length(nm) == 1, !is.na(nm))
+  m <- expr_shown(expr_raw()); nm <- rownames(m)[input$expr_dt_excl$row]; req(length(nm) == 1, !is.na(nm))
   ex <- excl_gene(); ex <- if (nm %in% ex) setdiff(ex, nm) else union(ex, nm)
   excl_gene_rv(list(src = stage_key(expr_base()), names = ex))
 })
 observeEvent(input$excl_gene_restore, excl_gene_rv(list(src = stage_key(expr_base()), names = character(0))))
 observe({                     # keep the icons / faded rows in step with the hidden set
   ex <- excl_gene(); m <- isolate(tryCatch(expr_raw(), error = function(e) NULL)); req(m)
-  send_icons("expr_dt", rownames(m) %in% ex, "gene")
+  m <- expr_shown(m); send_icons("expr_dt", rownames(m) %in% ex, "gene")
 })
 output$excl_gene_ui <- renderUI({
   n <- length(excl_gene()); req(n > 0)
@@ -702,8 +743,9 @@ output$excl_gene_ui <- renderUI({
 
 observeEvent(input$expr_dt_cell_edit, {
   info <- input$expr_dt_cell_edit; m <- expr_raw()
+  pos <- match(rownames(expr_shown(m)), rownames(m))               # row of the table -> row of the matrix
   for (k in seq_len(nrow(info))) {
-    r <- info$row[k]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
+    r <- pos[info$row[k]]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
     if (j == 1) {                                             # gene / protein name
       if (!nzchar(v) || v %in% rownames(m)[-r]) showNotification("Names must be non-empty and unique.", type = "warning")
       else {
@@ -717,7 +759,7 @@ observeEvent(input$expr_dt_cell_edit, {
     }
   }
   attr(m, "src") <- stage_key(expr_base()); expr_work(m)
-  DT::replaceData(proxy_expr, expr_df(m), resetPaging = FALSE, rownames = FALSE)
+  DT::replaceData(proxy_expr, expr_df(expr_shown(m)), resetPaging = FALSE, rownames = FALSE)
 })
 observeEvent(input$expr_dt_colrename, {
   a <- input$expr_dt_colrename; m <- expr_raw(); j <- a$col; nm <- a$name      # column 0 is the eye icon

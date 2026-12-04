@@ -148,15 +148,26 @@ plot_varpart <- function(vp, title = "Variance explained by covariates") {
 }
 
 # ---------- 4. surrogate variables ----------
+# numeric covariates (read depth, mapped fragments ...) can be on a scale of 1e7: z-scored so the model matrices stay well conditioned
+scale_numeric_cols <- function(md, cols) {
+  for (v in intersect(cols, names(md))) if (is.numeric(md[[v]])) {
+    s <- stats::sd(md[[v]], na.rm = TRUE)
+    md[[v]] <- if (is.finite(s) && s > 0) (md[[v]] - mean(md[[v]], na.rm = TRUE)) / s else 0
+  }
+  md
+}
+
 # protect: variables of interest (only in the full model); adjust: known technical covariates (full AND null model,
 # as recommended: the null model holds the adjustment variables only)
 run_sva <- function(m, md, protect, adjust = character(0), method = "leek", n_sv = NULL, seed = 2026) {
   if (anyNA(m)) stop("SVA needs a matrix without missing values (run imputation first).")
+  md <- scale_numeric_cols(md, c(protect, adjust))
   m <- m[apply(m, 1, stats::var) > 0, , drop = FALSE]
   f_full <- stats::as.formula(paste("~", paste0("`", c(protect, adjust), "`", collapse = " + ")))
   mod_full <- stats::model.matrix(f_full, data = md)
   mod_null <- if (length(adjust)) stats::model.matrix(stats::as.formula(paste("~", paste0("`", adjust, "`", collapse = " + "))), data = md) else stats::model.matrix(~ 1, data = md)
   if (qr(mod_full)$rank < ncol(mod_full)) stop("The chosen variables are confounded (the model is not full rank): remove one of them.")
+  if (qr(mod_null)$rank < ncol(mod_null)) stop("The known covariates are collinear (the null model is not full rank): remove one of them.")
   set.seed(seed)
   n_est <- sva::num.sv(as.matrix(m), mod_full, method = method)
   n_use <- if (is.null(n_sv) || is.na(n_sv)) n_est else as.integer(n_sv)
@@ -251,11 +262,12 @@ run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, 
                           method = "leek", n_sv = NULL, n_ctrl = 1000, seed = 2026) {
   engine <- match.arg(engine)
   counts <- round(as.matrix(counts)); counts <- counts[rowSums(counts) > 0, , drop = FALSE]
-  md <- md[colnames(counts), , drop = FALSE]
+  md <- scale_numeric_cols(md[colnames(counts), , drop = FALSE], c(protect, adjust))
   f_full <- stats::as.formula(paste("~", paste0("`", c(protect, adjust), "`", collapse = " + ")))
   mod_full <- stats::model.matrix(f_full, data = md)
   mod_null <- if (length(adjust)) stats::model.matrix(stats::as.formula(paste("~", paste0("`", adjust, "`", collapse = " + "))), data = md) else stats::model.matrix(~ 1, data = md)
   if (qr(mod_full)$rank < ncol(mod_full)) stop("The chosen variables are confounded (the model is not full rank): remove one of them.")
+  if (qr(mod_null)$rank < ncol(mod_null)) stop("The known covariates are collinear (the null model is not full rank): remove one of them.")
   set.seed(seed)
   n_given <- !(is.null(n_sv) || is.na(n_sv))
   if (engine == "svaseq") {

@@ -77,3 +77,12 @@
 
 ## Phase 0
 Copy of Pro-teus at commit `bbf1820` with new branding.
+
+### Round 3
+- Salmon files are read once; the options (genes/transcripts, annotation, release, tx2gene) re-summarise the loaded data. The re-read button is gone. Transcript versions are also stripped from the tx2gene table.
+- Expression table shows the 3000 most expressed genes (no more DT size warning).
+- Sample-sheet QC (percentages with 3 MAD flags, read funnel, depth vs counted reads); empty Salmon QC cells are hidden.
+- QC plots tab now holds the density and RLE plots of the current data; the Filtering and Normalization diagnostics tabs are removed.
+- Filter: DESeq2-style option (count >= N in the smallest group size).
+- SVA: numeric covariates are z-scored, collinear null models are reported, job errors show the real error line.
+- Empty fold change = 1; `plot_ma` no longer fails on NA; heatmap opens on the selected gene sets.

@@ -9,10 +9,17 @@ output$norm_side_ui <- renderUI({
                    hr(), uiOutput("qc_opts_ui")))
   tagList(
     h4("A. Low-count filter"),
-    helpText("Keeps genes with enough counts in at least as many samples as the smallest group (edgeR filterByExpr)."),
-    numericInput("flt_min_count", "Min count (in the CPM-equivalent)", 10, min = 0, step = 1),
-    numericInput("flt_min_total", "Min total count over all samples", 15, min = 0, step = 5),
-    numericInput("flt_min_prop", "Min proportion", 0.7, min = 0.1, max = 1, step = 0.05),
+    selectInput("flt_method", "Method", c("edgeR filterByExpr" = "edger",
+                                          "DESeq2 recipe: count >= N in the smallest group's number of samples" = "deseq2")),
+    conditionalPanel("input.flt_method == 'edger'",
+      helpText("Keeps genes with enough counts (as CPM) in at least as many samples as the smallest group."),
+      numericInput("flt_min_count", "Min count (in the CPM-equivalent)", 10, min = 0, step = 1),
+      numericInput("flt_min_total", "Min total count over all samples", 15, min = 0, step = 5),
+      numericInput("flt_min_prop", "Min proportion", 0.7, min = 0.1, max = 1, step = 0.05)),
+    conditionalPanel("input.flt_method == 'deseq2'",
+      helpText("keep <- rowSums(counts >= N) >= min(table(group))"),
+      numericInput("flt_n_count", "N (min raw count)", 10, min = 0, step = 1)),
+    uiOutput("flt_preview_msg"),
     actionButton("run_cnt_filter", "Apply filter", class = "btn-primary"),
     actionButton("reset_cnt_filter", "Remove filter"),
     textOutput("cnt_filter_msg"),
@@ -30,7 +37,7 @@ output$norm_note_ui <- renderUI({ req(input$norm_method); helpText(NORM_NOTES[[i
 output$norm_main_ui <- renderUI({
   app_gen()
   tabs <- list(
-    tabPanel("QC plots", br(), uiOutput("qc_grid_ui")),
+    tabPanel("QC plots", br(), uiOutput("nm_msg"), uiOutput("qc_grid_ui")),
     tabPanel("Outlier detection", br(),
       uiOutput("out_msg"),
       fluidRow(
@@ -46,13 +53,6 @@ output$norm_main_ui <- renderUI({
           plotOutput("out_plot", height = "360px"),
           plotOutput("out_scores", height = "360px"),
           h5("Flagged samples"), tableOutput("out_table")))))
-  if (count_mode()) tabs <- c(tabs, list(
-    tabPanel("Filtering", br(), uiOutput("flt_preview_msg"), plotOutput("flt_plot", height = "380px")),
-    tabPanel("Normalization diagnostics", br(), uiOutput("nm_msg"),
-      fluidRow(column(6, plotOutput("rle_before", height = "320px")), column(6, plotOutput("rle_after", height = "320px"))),
-      fluidRow(column(6, plotOutput("den_before", height = "300px")), column(6, plotOutput("den_after", height = "300px"))),
-      h5("Library sizes and scaling factors"), tableOutput("nm_table"),
-      downloadButton("dl_nm_table", "CSV", class = "btn-xs"))))
   do.call(tabsetPanel, c(list(id = "norm_tabs", selected = "QC plots"), tabs))
 })
 
@@ -61,6 +61,10 @@ cnt_input <- reactive({ req(count_mode()); cnt_filt() %||% counts_aligned() })
 flt_keep <- reactive({
   req(count_mode()); cn <- counts_aligned()
   g <- sample_meta()[colnames(cn), "Group"]
+  if (identical(input$flt_method, "deseq2")) {
+    n <- input$flt_n_count; req(is.numeric(n), !is.na(n))
+    return(filter_min_group(cn, g, n))
+  }
   mc <- input$flt_min_count; mt <- input$flt_min_total; mp <- input$flt_min_prop
   req(is.numeric(mc), is.numeric(mt), is.numeric(mp), !is.na(mc), !is.na(mt), !is.na(mp))
   filter_low_counts(cn, g, mc, mt, mp)
@@ -69,7 +73,6 @@ output$flt_preview_msg <- renderUI({
   k <- flt_keep()
   helpText(sprintf("With these settings %d of %d genes (%.0f%%) would be kept.", sum(k), length(k), 100 * mean(k)))
 })
-output$flt_plot <- renderPlot({ plot_filter_density(counts_aligned(), flt_keep()) }, res = 100)
 
 observeEvent(input$run_cnt_filter, {
   tryCatch({
@@ -99,20 +102,16 @@ observeEvent(input$reset_norm, { nf_rv(NULL); norm_rv(NULL); norm_label(NULL) })
 # ---- diagnostics ----
 output$nm_msg <- renderUI({
   r <- nf_rv()
-  if (is.null(r)) helpText("Left: library-size-corrected values. Choose a method and press 'Normalize' to see the effect on the right.")
+  if (is.null(r)) helpText("The density and RLE plots show the current data (filter applied if any). Choose a method and press 'Normalize' to see the effect.")
   else helpText(paste0("Applied: ", norm_label(), ". Values are on the scale: ", r$scale, ". ", r$note))
 })
 before_vals <- reactive(counts_to_logcpm(cnt_input()))
-output$rle_before <- renderPlot(plot_rle(before_vals(), grp_vec(), group_colors_all(), "Before (log2 CPM)"), res = 100)
-output$den_before <- renderPlot(plot_norm_density(before_vals(), grp_vec(), group_colors_all(), "Before (log2 CPM)", "log2 CPM"), res = 100)
-output$rle_after <- renderPlot({
-  r <- nf_rv(); validate(need(!is.null(r), "Not normalized yet."))
-  plot_rle(r$values, grp_vec(), group_colors_all(), paste("After:", norm_label()))
-}, res = 100)
-output$den_after <- renderPlot({
-  r <- nf_rv(); validate(need(!is.null(r), "Not normalized yet."))
-  plot_norm_density(r$values, grp_vec(), group_colors_all(), paste("After:", norm_label()), r$scale)
-}, res = 100)
+# current state of the data for the density / RLE plots in the QC grid: normalised values when applied, else the filtered counts as log2 CPM
+qc_norm_vals <- reactive({
+  r <- nf_rv()
+  if (!is.null(r)) list(v = r$values, title = paste("After:", norm_label()), xlab = r$scale)
+  else list(v = counts_to_logcpm(cnt_input()), title = if (is.null(cnt_filt())) "Before filter and normalization (log2 CPM)" else "Filtered, not normalized (log2 CPM)", xlab = "log2 CPM")
+})
 nm_tbl <- reactive({
   cn <- cnt_input(); d <- data.frame(Sample = colnames(cn), Group = unname(grp_vec()[colnames(cn)]),
                                      LibrarySize = colSums(cn), stringsAsFactors = FALSE)
