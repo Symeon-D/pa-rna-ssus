@@ -45,6 +45,7 @@ tab_de <- function() {
       hr(),
       h4("Test"),
       uiOutput("de_test_ui"),
+      uiOutput("de_len_ui"),
       div(style = "display:flex; align-items:center; gap:10px; margin-bottom:8px;",
           tags$label("Fold change", style = "margin:0;"),
           numericInput("de_fc", NULL, 1.2, min = 1, step = 0.05, width = "80px"),

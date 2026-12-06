@@ -44,6 +44,16 @@
     tagList(checkboxInput("de_trend", "trend = TRUE", TRUE), helpText("Pre-normalised log values: limma-trend."))
   })
 
+  # Salmon + DESeq2: the gene lengths of tximport become normalisation offsets (what DESeqDataSetFromTximport does)
+  output$de_len_ui <- renderUI({
+    app_gen()
+    eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
+    if (eng != "deseq2" || is.null(tryCatch(len_read(), error = function(e) NULL))) return(NULL)
+    tagList(checkboxInput("de_len_offset", "Use the gene-length offsets of tximport (as DESeqDataSetFromTximport)", isolate(input$de_len_offset) %||% TRUE),
+            helpText("Salmon counts come with the average transcript length of every gene and sample; DESeq2 corrects for changes in it. ",
+                     "Untick to use the plain counts."))
+  })
+
   de_meta <- reactive({
     cs <- common()
     md <- sample_meta()[cs, , drop = FALSE]
@@ -438,6 +448,7 @@
                       trend = isTRUE(input$de_trend), robust = if (eng == "deseq2") TRUE else isTRUE(input$de_robust),
                       lfc = log2(fc_val()), dt_method = input$dt_method %||% "separate",
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
+                      avg_len = if (eng == "deseq2" && isTRUE(input$de_len_offset) && !is.null(cnt)) len_for(cnt) else NULL,
                       progress = function(m) setProgress(detail = m)))
       if (!is.null(om_name) && isTRUE(input$de_omnibus_gate) && om_name %in% colnames(res$dt)) {   # post-hoc calls only where the omnibus test is significant
         dtm <- res$dt; ns <- dt_matrix(dtm)[, om_name] == 0
@@ -615,7 +626,7 @@
   })
 
   volcano_plot <- function(i) {
-    r <- de_res(); req(r, input$vol_y)
+    r <- de_res(); req(r, input$vol_y, i <= length(r$tops), names(r$tops)[i] %in% r$single_names)   # F-tests have no fold change; stale slots after a new run
     volcano_from_top(r$tops[[i]], title = names(r$tops)[i],
                      filter_choice = "adj.P.Val", y_axis_choice = input$vol_y,
                      l2FC_thresh = r$lfc %||% log2(1.2), p_thresh = r$p_value %||% 0.05,   # the thresholds of the DE run

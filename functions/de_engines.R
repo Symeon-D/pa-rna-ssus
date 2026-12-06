@@ -97,12 +97,18 @@ run_edger_pipeline <- function(counts, design, contrast_matrix, norm_factors = N
 # ---------------- DESeq2 (Wald for single contrasts, likelihood-ratio test for joint F-tests; same model matrix as the other engines) ----------------
 run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBayes", "treat"), fc = 1.2, lfc = 0,
                                 shrink = c("none", "ashr", "normal"), adjust.method = "BH", p.value = 0.05,
-                                progress = function(m) NULL) {
+                                progress = function(m) NULL, avg_len = NULL) {
   test <- match.arg(test); shrink <- match.arg(shrink)
   if (!requireNamespace("DESeq2", quietly = TRUE)) stop("The 'DESeq2' package is not installed.")
   cm <- contrast_matrix; fsets <- attr(cm, "fsets")
   cnt <- round(as.matrix(counts)[, rownames(design), drop = FALSE]); cnt <- cnt[rowSums(cnt) > 0, , drop = FALSE]
+  storage.mode(cnt) <- "integer"                                  # (silences 'converting counts to integer mode')
   dds <- DESeq2::DESeqDataSetFromMatrix(cnt, data.frame(dummy = rep(1, ncol(cnt)), row.names = colnames(cnt)), design = ~ 1)
+  if (!is.null(avg_len)) {                                        # tximport gene lengths: the offsets of DESeqDataSetFromTximport
+    al <- as.matrix(avg_len)[rownames(cnt), colnames(cnt), drop = FALSE]
+    if (anyNA(al) || any(al <= 0)) stop("The gene-length matrix has missing or zero values: untick the length offsets.")
+    SummarizedExperiment::assays(dds)[["avgTxLength"]] <- al
+  }
   progress("DESeq")
   dds <- tryCatch(DESeq2::DESeq(dds, full = design, betaPrior = FALSE, quiet = TRUE),
                   error = function(e) DESeq2::DESeq(dds, full = design, betaPrior = FALSE, quiet = TRUE, sfType = "poscounts"))
@@ -142,7 +148,7 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
   mc <- S4Vectors::mcols(dds)
   out <- .finalize_engine(tops_single, cm, p.value, lfc_dt = if (test == "treat") 0 else lfc, ftests = ftests)
   c(out, list(fit = NULL, cfit = NULL, design = design, contrast_matrix = cm, test = test,
-              engine = paste0("DESeq2 Wald", if (test == "treat") " (lfcThreshold)", if (length(fsets)) " + LRT (F-tests)", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
+              engine = paste0("DESeq2 Wald", if (test == "treat") " (lfcThreshold)", if (!is.null(avg_len)) " + length offsets", if (length(fsets)) " + LRT (F-tests)", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
               correlation = NULL, weights = NULL, warnings = warn, n_untested = n_untested,
               disp = list(kind = "deseq2", mean = mc[["baseMean"]], gene = mc[["dispGeneEst"]], fit = mc[["dispFit"]],
                           final = tryCatch(as.numeric(DESeq2::dispersions(dds)), error = function(e) mc[["dispMap"]]))))
@@ -153,7 +159,7 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
 run_de_engine <- function(engine = c("voom", "edger", "deseq2", "trend"), y, design, contrast_matrix, counts = NULL,
                           norm_factors = NULL, block = NULL, use_aw = FALSE, test = c("eBayes", "treat"), fc = 1.2,
                           trend = FALSE, robust = TRUE, lfc = 0, dt_method = "separate", adjust.method = "BH",
-                          p.value = 0.05, shrink = "none", progress = function(m) NULL) {
+                          p.value = 0.05, shrink = "none", progress = function(m) NULL, avg_len = NULL) {
   engine <- match.arg(engine); test <- match.arg(test)
   if (engine %in% c("voom", "edger", "deseq2") && is.null(counts)) stop("This engine needs raw counts.")
   switch(engine,
@@ -164,7 +170,7 @@ run_de_engine <- function(engine = c("voom", "edger", "deseq2", "trend"), y, des
                                robust = robust, lfc = lfc, dt_method = dt_method, adjust.method = adjust.method, p.value = p.value,
                                progress = progress),
     edger = run_edger_pipeline(counts, design, contrast_matrix, norm_factors, test, fc, lfc, robust, adjust.method, p.value, progress),
-    deseq2 = run_deseq2_pipeline(counts, design, contrast_matrix, test, fc, lfc, shrink, adjust.method, p.value, progress))
+    deseq2 = run_deseq2_pipeline(counts, design, contrast_matrix, test, fc, lfc, shrink, adjust.method, p.value, progress, avg_len = avg_len))
 }
 
 # ---------------- plots ----------------

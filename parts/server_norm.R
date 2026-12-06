@@ -16,7 +16,7 @@ output$norm_side_ui <- renderUI({
       numericInput("flt_min_total", "Min total count over all samples", 15, min = 0, step = 5),
       numericInput("flt_min_prop", "Min proportion", 0.7, min = 0.1, max = 1, step = 0.05)),
     conditionalPanel("input.flt_method == 'deseq2'",
-      helpText("Keeps a gene when it has at least N reads in as many samples as the smallest group (the filter used in the DESeq2 vignette)."),
+      helpText("Keeps a gene when it has at least N reads in as many samples as the smallest group."),
       numericInput("flt_n_count", "N (min raw count)", 10, min = 0, step = 1)),
     uiOutput("flt_preview_msg"),
     actionButton("run_cnt_filter", "Apply filter", class = "btn-primary"),

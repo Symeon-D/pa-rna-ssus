@@ -151,6 +151,23 @@ counts_read <- reactive({
   m
 })
 
+# average transcript length per gene and sample (tximport 'length'): the offsets DESeq2 uses for Salmon data (DESeqDataSetFromTximport)
+len_read <- reactive({
+  if (in_mode() != "salmon_zip" || demo_on()) return(NULL)
+  r <- salmon_res(); L <- r$length; if (is.null(L) || !is.matrix(L)) return(NULL)
+  if (isTRUE(input$to_symbol)) {                       # genes merged to one symbol: mean length of the merged genes
+    sym <- tryCatch(ids_to_symbol(rownames(L), input$organism, r$symbol_map), error = function(e) rownames(L))
+    S <- rowsum(L, sym); L <- S / as.vector(table(sym)[rownames(S)])
+  }
+  rename_cols(L)
+})
+# the length matrix in the row / column order of a count matrix (NULL when something is missing)
+len_for <- function(cnt) {
+  L <- tryCatch(len_read(), error = function(e) NULL)
+  if (is.null(L) || !all(rownames(cnt) %in% rownames(L)) || !all(colnames(cnt) %in% colnames(L))) return(NULL)
+  L[rownames(cnt), colnames(cnt), drop = FALSE]
+}
+
 # expression column names -> sample names of the sample sheet (generic rules, see functions/sample_match.R)
 col_match <- reactive({
   m <- tryCatch(if (in_mode() == "norm") norm_read() else counts_read(), error = function(e) NULL)
