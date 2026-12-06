@@ -311,3 +311,15 @@ test_that("fractional counts only warn when integers are expected; the seed is f
   expect_false(any(grepl("not integers", check_counts(m, integer_check = FALSE))))
   expect_identical(SEED, 1999L)
 })
+
+test_that("genes that share a symbol stay separate", {
+  u <- unique_symbols(c("ENSMUSG1.1", "ENSMUSG2.1", "ENSMUSG3.1"), "mouse", map = c(ENSMUSG1 = "A", ENSMUSG2 = "A", ENSMUSG3 = "B"))
+  expect_equal(u, c("A (ENSMUSG1)", "A (ENSMUSG2)", "B"))
+})
+
+test_that("volcano colours can follow the calls of the analysis", {
+  skip_if_not_installed("ggrepel")
+  top <- data.frame(Protein = c("g1", "g2", "g3"), logFC = c(3, -3, 0.1), AveExpr = 1, t = 1, P.Value = c(1e-6, 1e-6, 0.5), adj.P.Val = c(1e-4, 1e-4, 0.9))
+  p <- volcano_from_top(top, "x", sig_calls = c(g1 = 1, g2 = 0, g3 = 0))
+  expect_equal(as.character(p$data$Significance[match(c("g1", "g2"), p$data$Gene)]), c("up", "ns"))
+})

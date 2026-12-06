@@ -50,6 +50,7 @@ tab_de <- function() {
           tags$label("Fold change", style = "margin:0;"),
           numericInput("de_fc", NULL, 1.2, min = 1, step = 0.05, width = "80px"),
           tags$span(style = "color:#555;", textOutput("de_fc_pct", inline = TRUE))),
+      uiOutput("de_fc_test_ui"),
       uiOutput("de_trend_ui"),
       conditionalPanel("input.de_engine != 'deseq2'", checkboxInput("de_robust", "robust = TRUE", TRUE)),
       conditionalPanel("input.de_engine == 'deseq2'",

@@ -61,6 +61,13 @@ id_keytype <- function(type) switch(type, ENTREZ = "ENTREZID", ENTREZID = "ENTRE
 # Ensembl ids lose their version (ENSG0000001.5 -> ENSG0000001); other ids are returned unchanged
 strip_ids <- function(x, type) if (identical(type, "ENSEMBL")) sub("\\.[0-9]+$", "", x) else x
 
+# symbols of Ensembl gene ids with duplicates made unique ('Snord3b1 (ENSMUSG...)'): different genes can share a symbol and must NOT be summed
+unique_symbols <- function(ids, organism, map = NULL) {
+  sym <- ids_to_symbol(ids, organism, map); dup <- sym %in% sym[duplicated(sym)]
+  sym[dup] <- paste0(sym[dup], " (", strip_ids(as.character(ids)[dup], "ENSEMBL"), ")")
+  sym
+}
+
 # ids -> symbols: a ready-made map (names = ids, e.g. from GENCODE) first, the OrgDb for the ids it does not know
 ids_to_symbol <- function(ids, organism, map = NULL) {
   ids <- as.character(ids); out <- ids; done <- rep(FALSE, length(ids))

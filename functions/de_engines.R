@@ -113,7 +113,7 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
   dds <- tryCatch(DESeq2::DESeq(dds, full = design, betaPrior = FALSE, quiet = TRUE),
                   error = function(e) DESeq2::DESeq(dds, full = design, betaPrior = FALSE, quiet = TRUE, sfType = "poscounts"))
   warn <- character(0)
-  tops_single <- list(); n_untested <- integer(0)
+  tops_single <- list(); n_untested <- integer(0); native <- list()
   progress("results")
   for (cn in colnames(cm)) {
     res <- DESeq2::results(dds, contrast = as.numeric(cm[, cn]), lfcThreshold = if (test == "treat") log2(fc) else 0,
@@ -124,6 +124,8 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
       if (inherits(sh, "error")) warn <- c(warn, paste0("Shrinkage '", shrink, "' failed for ", cn, ": ", conditionMessage(sh)))
       else lf <- sh$log2FoldChange
     }
+    native[[cn]] <- data.frame(Protein = rownames(res), baseMean = res$baseMean, log2FoldChange = lf, lfcSE = res$lfcSE,
+                               pvalue = res$pvalue, padj = res$padj, stringsAsFactors = FALSE)   # the exact DESeq2 output
     n_untested[cn] <- sum(is.na(res$padj))                                 # outlier genes / independent filtering
     p <- res$pvalue; q <- res$padj; p[is.na(p)] <- 1; q[is.na(q)] <- 1       # genes DESeq2 could not test count as not significant
     st <- res$stat; st[is.na(st)] <- 0
@@ -149,7 +151,7 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
   out <- .finalize_engine(tops_single, cm, p.value, lfc_dt = if (test == "treat") 0 else lfc, ftests = ftests)
   c(out, list(fit = NULL, cfit = NULL, design = design, contrast_matrix = cm, test = test,
               engine = paste0("DESeq2 Wald", if (test == "treat") " (lfcThreshold)", if (!is.null(avg_len)) " + length offsets", if (length(fsets)) " + LRT (F-tests)", if (shrink != "none") paste0(" + ", shrink, " shrinkage") else ""),
-              correlation = NULL, weights = NULL, warnings = warn, n_untested = n_untested,
+              correlation = NULL, weights = NULL, warnings = warn, n_untested = n_untested, native = native,
               disp = list(kind = "deseq2", mean = mc[["baseMean"]], gene = mc[["dispGeneEst"]], fit = mc[["dispFit"]],
                           final = tryCatch(as.numeric(DESeq2::dispersions(dds)), error = function(e) mc[["dispMap"]]))))
 }

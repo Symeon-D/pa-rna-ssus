@@ -101,3 +101,7 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 ### Round 6
 - DESeq2 + Salmon: the tximport gene lengths are used as normalisation offsets (as DESeqDataSetFromTximport), tick box in the test section (default on). A comparison with the Tau22 report showed identical counts and baseMeans proportional only with the offsets.
 - Volcano/MA slots of F-tests and stale slots after a new run no longer raise errors.
+
+### Round 7
+- Salmon/GENCODE: genes that share a symbol (e.g. Snord3b1, 299 symbols in M39) are no longer summed; the Ensembl id is appended.
+- Volcano colours follow the calls of the analysis (omnibus gating); DESeq2 tables show the native columns (baseMean, log2FoldChange, lfcSE, pvalue, padj); the omnibus table is not listed again when the post-hoc calls are gated; the test dropdown sits under the fold change.

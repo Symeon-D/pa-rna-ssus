@@ -252,13 +252,13 @@ subset_from_rules <- function(dtm, rules, mode = c("AND", "OR"), only = FALSE) {
 # ==========================================================
 volcano_from_top <- function(top, title, filter_choice = "adj.P.Val", y_axis_choice = "P.Value",
                              l2FC_thresh = 1, p_thresh = 0.05, genes = character(0),
-                             grid_lines = FALSE, label_size = 2.5, width = 6.5, height = 5.8) {
+                             grid_lines = FALSE, label_size = 2.5, width = 6.5, height = 5.8, sig_calls = NULL) {
   top$Gene <- top$Protein
   genes <- intersect(genes, top$Gene)
   run_in_tmpdir(function()
     my_volcano_plot_proteomics(
       DE_res = top, filter_choice = filter_choice, y_axis_choice = y_axis_choice,
-      l2FC_thresh = l2FC_thresh, p_thresh = p_thresh, plot_title = title,
+      l2FC_thresh = l2FC_thresh, p_thresh = p_thresh, sig_calls = sig_calls, plot_title = title,
       show_names = if (length(genes)) "all" else "none", genes_of_interest = genes,   # boxed labels, box colour = side
       grid_lines = grid_lines, save_prefix = "tmp", width = width, height = height, label_size = label_size))$value
 }

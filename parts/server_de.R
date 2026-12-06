@@ -23,14 +23,20 @@
                                   else "Omnibus F-test first, then post-hoc contrasts (like one-way ANOVA + post hoc)", isolate(input$de_omnibus) %||% FALSE),
       conditionalPanel("input.de_omnibus", checkboxInput("de_omnibus_gate",
         "Call post-hoc differences only for genes significant in the omnibus test", isolate(input$de_omnibus_gate) %||% FALSE)))
-    if (eng == "deseq2") return(tagList(
-      helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test."),
-      selectInput("de_test", NULL, c("Fold change in the statistical test (lfcThreshold)" = "treat",
-                                     "Fold change threshold after the statistical test" = "eBayes"),
-                  selected = if (identical(isolate(input$de_test), "treat")) "treat" else "eBayes", width = "100%"), om))
+    if (eng == "deseq2") return(tagList(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test."), om))
+    om
+  })
+  # the test choice sits under the fold change it refers to
+  output$de_fc_test_ui <- renderUI({
+    app_gen()
+    eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
+    if (eng == "deseq2")
+      return(selectInput("de_test", NULL, c("Fold change in the statistical test (lfcThreshold)" = "treat",
+                                            "Fold change threshold after the statistical test" = "eBayes"),
+                         selected = if (identical(isolate(input$de_test), "treat")) "treat" else "eBayes", width = "100%"))
     ch <- if (eng == "edger") c("QL F-test" = "eBayes", "glmTreat (min. fold change)" = "treat")
           else c("eBayes" = "eBayes", "treat (min. fold change)" = "treat")
-    tagList(radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE), om)
+    radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE)
   })
 
   # voom already models the mean-variance trend, so trend = FALSE for counts; limma-trend (TRUE) for log values
@@ -455,6 +461,7 @@
         for (cn in res$single_names) dtm[ns, cn] <- 0L
         res$dt <- dtm
         res$engine <- paste(res$engine, "(post-hoc calls limited to omnibus-significant genes)")
+        res$omni_gated <- om_name                          # the omnibus table adds nothing then: it is not listed again
       }
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       if (!is.null(cnt)) res$base_mean <- rowMeans(cnt, na.rm = TRUE)      # mean raw count per gene (low-expression note)
@@ -475,7 +482,7 @@
     m <- dt_matrix(r$dt)[, r$single_names, drop = FALSE]
     rows <- lapply(colnames(m), function(cn) tags$tr(
       tags$td(cn), tags$td(sum(m[, cn] == 1)), tags$td(sum(m[, cn] == -1)), tags$td(sum(m[, cn] == 0)),
-      tags$td(tags$a(icon("download"), href = csv_data_uri(as_names(r$tops[[cn]])),
+      tags$td(tags$a(icon("download"), href = csv_data_uri(result_tbl(r, cn)),
                      download = paste0("limma_", fname(cn), ".csv"), class = "btn btn-xs btn-default",
                      title = "Full limma result of this contrast"))))
     low <- if (is.null(r$base_mean)) NULL else vapply(colnames(m), function(cn) sum(r$base_mean[rownames(m)[m[, cn] != 0]] < 10, na.rm = TRUE), numeric(1))
@@ -526,7 +533,7 @@
 
   # joint F-tests: same Up / Down / NS structure, one row per component contrast
   output$ftest_summary_ui <- renderUI({
-    r <- de_res(); req(r); fn <- r$ftest_names
+    r <- de_res(); req(r); fn <- setdiff(r$ftest_names, r$omni_gated)
     if (!length(fn)) return(NULL)
     tagList(
       hr(), h5("Joint F-tests / multi-coefficient effects"),
@@ -540,8 +547,8 @@
       tableOutput("f_summary_tbl"))
   })
   output$f_summary_tbl <- renderTable({
-    r <- de_res(); req(r, length(r$ftest_names) > 0)
-    do.call(rbind, lapply(r$ftest_names, function(nm) {
+    r <- de_res(); fn <- setdiff(r$ftest_names, r$omni_gated); req(r, length(fn) > 0)
+    do.call(rbind, lapply(fn, function(nm) {
       tt <- r$tops[[nm]]; cols <- grep("_call$", names(tt), value = TRUE)
       data.frame(`F-test` = nm, Contrast = sub("_call$", "", cols),
                  Up = vapply(cols, function(cn) sum(tt[[cn]] == 1, na.rm = TRUE), numeric(1)),
@@ -625,13 +632,25 @@
       }))
   })
 
+  # the result table of a contrast: DESeq2 gives its own columns (baseMean, log2FoldChange, lfcSE, pvalue, padj), sorted by p-value
+  result_tbl <- function(r, cn) {
+    nt <- r$native[[cn]]
+    if (!is.null(nt)) { nt <- nt[order(nt$pvalue), , drop = FALSE]; rownames(nt) <- NULL; return(as_names(nt)) }
+    tt <- r$tops[[cn]]; as_names(tt[order(-abs(tt$t)), , drop = FALSE])
+  }
+  show_tbl <- function(d) {                                   # p-values in scientific notation for the screen (the CSV keeps the numbers)
+    for (k in intersect(c("pvalue", "padj", "P.Value", "adj.P.Val"), names(d))) d[[k]] <- ifelse(is.na(d[[k]]), "NA", formatC(d[[k]], format = "e", digits = 2))
+    d
+  }
+
   volcano_plot <- function(i) {
     r <- de_res(); req(r, input$vol_y, i <= length(r$tops), names(r$tops)[i] %in% r$single_names)   # F-tests have no fold change; stale slots after a new run
     volcano_from_top(r$tops[[i]], title = names(r$tops)[i],
                      filter_choice = "adj.P.Val", y_axis_choice = input$vol_y,
                      l2FC_thresh = r$lfc %||% log2(1.2), p_thresh = r$p_value %||% 0.05,   # the thresholds of the DE run
                      genes = vol_picker$selected(),            # the bar proteins are THE labels: boxed, coloured by side
-                     grid_lines = isTRUE(input$vol_grid), label_size = input$vol_label_size)
+                     grid_lines = isTRUE(input$vol_grid), label_size = input$vol_label_size,
+                     sig_calls = { cl <- dt_matrix(r$dt)[, names(r$tops)[i]]; names(cl) <- rownames(r$dt); cl })   # colours = the calls of the analysis
   }
 
   ma_plot_i <- function(i) {
@@ -645,7 +664,7 @@
     for (i in seq_along(de_res()$tops)) local({
       ii <- i
       output[[paste0("ma_plot_", ii)]] <- renderPlot(ma_plot_i(ii), res = 100)
-      output[[paste0("ma_tbl_", ii)]] <- renderTable({ tt <- de_res()$tops[[ii]]; head(as_names(tt[order(-abs(tt$t)), ]), 300) }, digits = 4)
+      output[[paste0("ma_tbl_", ii)]] <- renderTable({ r <- de_res(); show_tbl(head(result_tbl(r, names(r$tops)[ii]), 300)) }, digits = 4)
       output[[paste0("ma_dl_", ii)]] <- downloadHandler(
         filename = function() paste0("MA_", names(de_res()$tops)[ii], ".png"),
         content = function(file) ggplot2::ggsave(file, ma_plot_i(ii), width = 6.5, height = 5.8, dpi = 300))
@@ -654,7 +673,7 @@
                            label = if (input[[paste0("ma_tog_", ii)]] %% 2 == 1) "Hide data" else "Show data")
       }, ignoreInit = TRUE)
       output[[paste0("vol_plot_", ii)]] <- renderPlot(volcano_plot(ii), res = 100)
-      output[[paste0("vol_tbl_", ii)]] <- renderTable({ tt <- de_res()$tops[[ii]]; head(as_names(tt[order(-abs(tt$t)), ]), 300) }, digits = 4)
+      output[[paste0("vol_tbl_", ii)]] <- renderTable({ r <- de_res(); show_tbl(head(result_tbl(r, names(r$tops)[ii]), 300)) }, digits = 4)
       output[[paste0("vol_dl_", ii)]] <- downloadHandler(
         filename = function() paste0("Volcano_", names(de_res()$tops)[ii], ".png"),
         content = function(file) ggplot2::ggsave(file, volcano_plot(ii), width = 6.5, height = 5.8, dpi = 300))

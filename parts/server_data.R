@@ -65,7 +65,7 @@ output$log2_ui <- renderUI({
     norm = checkboxInput("log2", "log2(x + 1) transform (tick for CPM / TPM that are not on a log scale)", FALSE),
     tagList(
       checkboxInput("to_symbol", "Convert Ensembl / Entrez ids to gene symbols", FALSE),
-      helpText("Counts of ids that map to the same symbol are added up.")))
+      helpText("Counts of ids that map to the same symbol are added up (Salmon / GENCODE: genes sharing a symbol stay separate, the Ensembl id is appended).")))
 })
 
 output$gene_col_ui <- renderUI({
@@ -144,9 +144,14 @@ counts_read <- reactive({
   w <- check_counts(m, integer_check = in_mode() != "salmon_zip")      # Salmon estimates are fractional by nature
   if (length(w)) showNotification(paste(w, collapse = " "), type = "warning", duration = 15)
   if (isTRUE(input$to_symbol)) {
-    sym <- tryCatch(ids_to_symbol(rownames(m), input$organism, r$symbol_map), error = function(e) {
-      showNotification(paste("Gene symbols:", conditionMessage(e)), type = "warning"); rownames(m) })
-    m <- aggregate_counts(m, sym)
+    if (!is.null(r$symbol_map)) {              # GENCODE ids: genes are never summed, a shared symbol gets the Ensembl id appended
+      rownames(m) <- tryCatch(unique_symbols(rownames(m), input$organism, r$symbol_map), error = function(e) {
+        showNotification(paste("Gene symbols:", conditionMessage(e)), type = "warning"); rownames(m) })
+    } else {
+      sym <- tryCatch(ids_to_symbol(rownames(m), input$organism, r$symbol_map), error = function(e) {
+        showNotification(paste("Gene symbols:", conditionMessage(e)), type = "warning"); rownames(m) })
+      m <- aggregate_counts(m, sym)
+    }
   }
   m
 })
@@ -155,9 +160,12 @@ counts_read <- reactive({
 len_read <- reactive({
   if (in_mode() != "salmon_zip" || demo_on()) return(NULL)
   r <- salmon_res(); L <- r$length; if (is.null(L) || !is.matrix(L)) return(NULL)
-  if (isTRUE(input$to_symbol)) {                       # genes merged to one symbol: mean length of the merged genes
-    sym <- tryCatch(ids_to_symbol(rownames(L), input$organism, r$symbol_map), error = function(e) rownames(L))
-    S <- rowsum(L, sym); L <- S / as.vector(table(sym)[rownames(S)])
+  if (isTRUE(input$to_symbol)) {
+    if (!is.null(r$symbol_map)) rownames(L) <- tryCatch(unique_symbols(rownames(L), input$organism, r$symbol_map), error = function(e) rownames(L))
+    else {                                             # genes merged to one symbol: mean length of the merged genes
+      sym <- tryCatch(ids_to_symbol(rownames(L), input$organism, r$symbol_map), error = function(e) rownames(L))
+      S <- rowsum(L, sym); L <- S / as.vector(table(sym)[rownames(S)])
+    }
   }
   rename_cols(L)
 })

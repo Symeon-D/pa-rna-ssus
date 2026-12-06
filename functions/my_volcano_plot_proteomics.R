@@ -65,6 +65,7 @@ my_volcano_plot_proteomics <- function(
     y_axis_choice = "P.Value",
     l2FC_thresh = 1,
     p_thresh = 0.05,
+    sig_calls = NULL,         # optional named vector (gene -> -1 / 0 / 1): colours follow the calls of the analysis instead of the thresholds
     plot_title = "Volcano Plot",
     show_names = "none",
     which_genes = "all",
@@ -102,8 +103,13 @@ my_volcano_plot_proteomics <- function(
   }
 
   # --- Identify Indices for Categories ---
-  sigUp   <- which(DE_res$logFC > l2FC_thresh & DE_res[[filter_choice]] < p_thresh)
-  sigDown <- which(DE_res$logFC < (-l2FC_thresh) & DE_res[[filter_choice]] < p_thresh)
+  if (is.null(sig_calls)) {
+    sigUp   <- which(DE_res$logFC > l2FC_thresh & DE_res[[filter_choice]] < p_thresh)
+    sigDown <- which(DE_res$logFC < (-l2FC_thresh) & DE_res[[filter_choice]] < p_thresh)
+  } else {
+    cl <- sig_calls[as.character(DE_res$Gene)]; cl[is.na(cl)] <- 0
+    sigUp <- which(cl == 1); sigDown <- which(cl == -1)
+  }
 
   # --- Build Display Labels ---
   up_label    <- "up"
