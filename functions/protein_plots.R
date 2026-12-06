@@ -4,21 +4,21 @@
 PROTEIN_PLOT_TYPES <- c("Boxplot" = "boxplot", "Violin" = "violin", "Bar (mean +/- SE)" = "bar",
                         "Dot / strip" = "dot", "Line (group means +/- SE)" = "line")
 
-protein_long <- function(m, proteins, meta) {
+protein_long <- function(m, proteins, meta, group_order = NULL) {
   proteins <- intersect(proteins, rownames(m))
   grp <- meta$Group[match(colnames(m), meta$Sample)]
   df <- do.call(rbind, lapply(proteins, function(p)
     data.frame(Protein = p, Sample = colnames(m), Group = grp, Value = as.numeric(m[p, ]), stringsAsFactors = FALSE)))
   df$Protein <- factor(df$Protein, levels = proteins)               # keeps the order the user chose
-  df$Group <- factor(df$Group, levels = unique(grp))
+  lv <- unique(grp); df$Group <- factor(df$Group, levels = c(intersect(group_order, lv), setdiff(lv, group_order)))   # group order of the Sample info tab
   df
 }
 
 # brackets: data.frame(Protein, g1, g2, label) -> bracket between two groups with stars (from limma);
 # notes: named character vector (Protein -> text) for contrasts that are not a plain two-group comparison
 protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, free_y = TRUE, colors = NULL,
-                              ylab = "log2 expression", brackets = NULL, notes = NULL) {
-  df <- protein_long(m, proteins, meta)
+                              ylab = "log2 expression", brackets = NULL, notes = NULL, group_order = NULL) {
+  df <- protein_long(m, proteins, meta, group_order)
   if (!nrow(df)) return(NULL)
   p <- ggplot2::ggplot(df, ggplot2::aes(Group, Value, colour = Group, fill = Group))
   jit <- ggplot2::geom_jitter(width = 0.15, height = 0, size = 1.6, alpha = 0.9, show.legend = FALSE)
@@ -54,7 +54,7 @@ protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, fre
         ggplot2::geom_blank(data = b, ggplot2::aes(y = y + 0.12 * rng), inherit.aes = FALSE)
     }
   }
-  lab <- if (length(notes)) ggplot2::as_labeller(function(x) ifelse(x %in% names(notes), paste0(x, "\n", notes[x]), x)) else "label_value"
+  lab <- ggplot2::as_labeller(function(x) ifelse(x %in% names(notes), paste0(display_name(x), "\n", notes[x]), display_name(x)))
   p + ggplot2::facet_wrap(~Protein, ncol = ncol, scales = if (free_y) "free_y" else "fixed", labeller = lab) +
     ggplot2::labs(x = NULL, y = ylab) +
     ggplot2::theme_bw(base_size = 12) +

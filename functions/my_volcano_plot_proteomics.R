@@ -184,6 +184,7 @@ my_volcano_plot_proteomics <- function(
     )
 
   if (nrow(label_data) > 0) {
+    label_data$Gene <- display_name(label_data$Gene)         # 'Snord3b1 (ENSMUSG...)' is shown as 'Snord3b1'
     v_plot <- v_plot +
       ggrepel::geom_label_repel(
         data = label_data, aes(label = Gene, color = Significance),

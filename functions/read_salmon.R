@@ -170,7 +170,7 @@ salmon_summarise <- function(raw, organism = "human", tx2gene = NULL, level = c(
   level <- match.arg(level)
   txi0 <- raw$txi; qc <- raw$qc; q1 <- raw$q1; first_ids <- raw$first_ids
   ens <- mean(grepl("^ENS[A-Z]*T[0-9]+\\.[0-9]+$", first_ids)) > 0.5      # only Ensembl versions are stripped (worm ids contain dots)
-  src <- NULL; symbol_map <- NULL; annot_warn <- NULL
+  src <- NULL; symbol_map <- NULL; gene_full <- NULL; annot_warn <- NULL
   strip <- function(x) if (ens) sub("\\.[0-9]+$", "", x) else x
   tx_level <- function() { x <- txi0; for (k in c("counts", "abundance", "length")) rownames(x[[k]]) <- strip(rownames(x[[k]])); x }
   to_gene <- function(t2g) {
@@ -196,6 +196,7 @@ salmon_summarise <- function(raw, organism = "human", tx2gene = NULL, level = c(
     tx2gene <- data.frame(TXNAME = annot$TXNAME, GENEID = sub("\\.[0-9]+(_PAR_Y)?$", "\\1", annot$GENEID), stringsAsFactors = FALSE)
     sm <- unique(data.frame(g = tx2gene$GENEID, s = annot$SYMBOL, stringsAsFactors = FALSE)); sm <- sm[!is.na(sm$s) & !duplicated(sm$g), ]
     symbol_map <- setNames(sm$s, sm$g)
+    gene_full <- setNames(as.character(annot$GENEID), tx2gene$GENEID); gene_full <- gene_full[!duplicated(names(gene_full))]   # ids with their version
     gc_note <- sprintf("GENCODE %s (%.0f%% of the reads in annotated transcripts)", rel, 100 * hit)
   }
   if (level == "transcript") {
@@ -213,7 +214,7 @@ salmon_summarise <- function(raw, organism = "human", tx2gene = NULL, level = c(
   # draft sample sheet: user fills in Condition / Batch ... in the Sample info table
   draft <- qc[, c("Sample", intersect(c("MappingRate", "ReadsProcessed", "LibraryType", "SalmonVersion"), names(qc))), drop = FALSE]
   draft <- cbind(draft[, "Sample", drop = FALSE], Condition = "unassigned", draft[, -1, drop = FALSE])
-  list(counts = counts, abundance = txi$abundance, length = txi$length, qc = qc, meta = draft, symbol_map = symbol_map,
+  list(counts = counts, abundance = txi$abundance, length = txi$length, qc = qc, meta = draft, symbol_map = symbol_map, gene_full = gene_full,
        id_name = if (level == "gene") "Gene" else "Transcript",
        note = sprintf("Salmon: %d samples, %d %s (%s)", ncol(counts), nrow(counts),
                       if (level == "gene") "genes" else "transcripts", src),

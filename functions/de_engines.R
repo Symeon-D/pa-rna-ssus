@@ -189,7 +189,7 @@ plot_ma <- function(tt, calls, lfc = 0, title = NULL, genes = character(0), labe
   if (lfc > 0) p <- p + ggplot2::geom_hline(yintercept = c(-lfc, lfc), linetype = "dashed", colour = "grey30")
   lab <- d[d$gene %in% genes, , drop = FALSE]
   if (nrow(lab)) {                                    # the same labelled genes as the volcano plot: boxed, colour = side
-    lab$side <- ifelse(lab$M >= 0, "#d7191c", "#2c7bb6")
+    lab$side <- ifelse(lab$M >= 0, "#d7191c", "#2c7bb6"); lab$gene <- display_name(lab$gene)
     p <- p + ggrepel::geom_label_repel(data = lab, ggplot2::aes(label = gene), colour = lab$side, fill = "white", size = label_size,
                                        linewidth = 0.25, max.overlaps = Inf, box.padding = 0.4, min.segment.length = 0, show.legend = FALSE)
   }

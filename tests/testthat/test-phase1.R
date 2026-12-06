@@ -323,3 +323,11 @@ test_that("volcano colours can follow the calls of the analysis", {
   p <- volcano_from_top(top, "x", sig_calls = c(g1 = 1, g2 = 0, g3 = 0))
   expect_equal(as.character(p$data$Significance[match(c("g1", "g2"), p$data$Gene)]), c("up", "ns"))
 })
+
+test_that("labels drop the Ensembl id of shared symbols; gene plots follow the group order", {
+  expect_equal(display_name(c("Snord3b1 (ENSMUSG00000119262)", "Abc", "X (note)")), c("Snord3b1", "Abc", "X (note)"))
+  m <- matrix(1:8, 2, 4, dimnames = list(c("g1", "g2"), paste0("s", 1:4)))
+  meta <- data.frame(Sample = paste0("s", 1:4), Group = c("A", "A", "B", "B"), stringsAsFactors = FALSE)
+  expect_equal(levels(protein_long(m, "g1", meta, group_order = c("B", "A"))$Group), c("B", "A"))
+  expect_equal(levels(protein_long(m, "g1", meta)$Group), c("A", "B"))
+})

@@ -61,6 +61,9 @@ id_keytype <- function(type) switch(type, ENTREZ = "ENTREZID", ENTREZID = "ENTRE
 # Ensembl ids lose their version (ENSG0000001.5 -> ENSG0000001); other ids are returned unchanged
 strip_ids <- function(x, type) if (identical(type, "ENSEMBL")) sub("\\.[0-9]+$", "", x) else x
 
+# label of a gene in the plots: the symbol without the Ensembl id that makes shared symbols unique ('Snord3b1 (ENSMUSG...)')
+display_name <- function(x) sub(" \\(ENS[A-Z]*G[0-9]+\\)$", "", as.character(x))
+
 # symbols of Ensembl gene ids with duplicates made unique ('Snord3b1 (ENSMUSG...)'): different genes can share a symbol and must NOT be summed
 unique_symbols <- function(ids, organism, map = NULL) {
   sym <- ids_to_symbol(ids, organism, map); dup <- sym %in% sym[duplicated(sym)]

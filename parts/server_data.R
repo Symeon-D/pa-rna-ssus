@@ -156,6 +156,18 @@ counts_read <- reactive({
   m
 })
 
+# gene_id (with version) and symbol of every row of the count table (Salmon + GENCODE only)
+gene_info <- reactive({
+  if (in_mode() != "salmon_zip" || demo_on()) return(NULL)
+  r <- salmon_res(); if (is.null(r$symbol_map)) return(NULL)
+  ids <- rownames(r$counts)
+  if (!all(ids %in% names(r$gene_full)) && !any(ids %in% names(r$gene_full))) return(NULL)
+  full <- unname(r$gene_full[ids]); full[is.na(full)] <- ids[is.na(full)]
+  sym <- ids_to_symbol(ids, input$organism, r$symbol_map)
+  row <- if (isTRUE(input$to_symbol)) unique_symbols(ids, input$organism, r$symbol_map) else ids
+  data.frame(row = row, gene_id = full, symbol = sym, stringsAsFactors = FALSE)
+})
+
 # average transcript length per gene and sample (tximport 'length'): the offsets DESeq2 uses for Salmon data (DESeqDataSetFromTximport)
 len_read <- reactive({
   if (in_mode() != "salmon_zip" || demo_on()) return(NULL)

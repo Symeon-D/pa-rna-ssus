@@ -105,3 +105,7 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 ### Round 7
 - Salmon/GENCODE: genes that share a symbol (e.g. Snord3b1, 299 symbols in M39) are no longer summed; the Ensembl id is appended.
 - Volcano colours follow the calls of the analysis (omnibus gating); DESeq2 tables show the native columns (baseMean, log2FoldChange, lfcSE, pvalue, padj); the omnibus table is not listed again when the post-hoc calls are gated; the test dropdown sits under the fold change.
+
+### Round 8
+- Result tables (Salmon + GENCODE) carry gene_id (with version) and symbol columns like the Tau22 tables; plots label genes with the symbol only.
+- Gene plots (renamed from Protein plots) show the groups in the order of the Sample info tab.

@@ -169,13 +169,13 @@
     st <- pp_stats()
     p <- protein_plot_grid(pp_expr(), pp_proteins(), sample_meta(), input$pp_type %||% "boxplot",
                            input$pp_ncol %||% 4, isTRUE(input$pp_free %||% TRUE), group_colors_all(),
-                           brackets = st$brackets, notes = st$notes)
+                           brackets = st$brackets, notes = st$notes, group_order = group_levels_all())
     validate(need(length(pp_proteins()) > 0, "Select genes in the search bar."), need(!is.null(p), "None of the selected genes is in the data."))
     p
   })
   pp_h <- function() protein_plot_height(length(pp_proteins()), input$pp_ncol %||% 4, tryCatch(pp_stats()$n_brk, error = function(e) 0))
   output$pp_plot <- renderPlot(pp_obj(), res = 100, height = function() tryCatch(pp_h(), error = function(e) 400))
-  output$dl_pp <- downloadHandler(filename = function() "protein_plots.png",
+  output$dl_pp <- downloadHandler(filename = function() "gene_plots.png",
     content = function(file) {
       nc <- input$pp_ncol %||% 4; n <- length(pp_proteins())
       ggplot2::ggsave(file, pp_obj(), width = 3.3 * min(nc, max(n, 1)), height = pp_h() / 100 * 1.05,
@@ -465,6 +465,7 @@
       }
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       if (!is.null(cnt)) res$base_mean <- rowMeans(cnt, na.rm = TRUE)      # mean raw count per gene (low-expression note)
+      res$gene_info <- tryCatch(gene_info(), error = function(e) NULL)    # gene_id / symbol of every row
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)
       res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
@@ -572,16 +573,16 @@
         numericInput("vol_nlab", "Number of labels", 5, min = 0, step = 1, width = fit_w("Number of labels", "10")),
         numericInput("vol_label_size", "Label size", 2.5, min = 1, max = 8, step = 0.5, width = fit_w("Label size", "2.5")),
         checkboxInput("vol_grid", "Grid lines", FALSE)),
-      protein_picker_ui("pp_vol", "Search / highlight proteins (the labelled proteins; the number above fills this bar)"),
+      protein_picker_ui("pp_vol", "Search / highlight genes (the labelled genes; the number above fills this bar)"),
       uiOutput("volcano_cards"),
-      hr(), h4("Protein plots"),
+      hr(), h4("Gene plots"),
       ctl_row(
         ctl_dd("Contrasts", checkboxGroupInput("pp_contrasts", NULL, choices = cn, selected = cn)),
         selectInput("pp_type", "Plot type", PROTEIN_PLOT_TYPES, width = fit_w("Plot type", names(PROTEIN_PLOT_TYPES))),
         numericInput("pp_ncol", "Subplots per row", 4, min = 1, max = 8, width = fit_w("Subplots per row", "4")),
         checkboxInput("pp_free", "Free y-axis", FALSE),
         checkboxInput("pp_ns", "show ns", FALSE)),
-      protein_picker_ui("pp_de", "Proteins to plot (the top 2 of every selected contrast are selected by default)"),
+      protein_picker_ui("pp_de", "Genes to plot (the top 2 of every selected contrast are selected by default)"),
       plotOutput("pp_plot", height = "auto"), downloadButton("dl_pp", "PNG"),
       hr(), h4("Differentially expressed genes per contrast"),
       ctl_row(
@@ -635,8 +636,16 @@
   # the result table of a contrast: DESeq2 gives its own columns (baseMean, log2FoldChange, lfcSE, pvalue, padj), sorted by p-value
   result_tbl <- function(r, cn) {
     nt <- r$native[[cn]]
-    if (!is.null(nt)) { nt <- nt[order(nt$pvalue), , drop = FALSE]; rownames(nt) <- NULL; return(as_names(nt)) }
-    tt <- r$tops[[cn]]; as_names(tt[order(-abs(tt$t)), , drop = FALSE])
+    d <- if (!is.null(nt)) { nt <- nt[order(nt$pvalue), , drop = FALSE]; rownames(nt) <- NULL; nt }
+         else { tt <- r$tops[[cn]]; tt[order(-abs(tt$t)), , drop = FALSE] }
+    gi <- r$gene_info                                          # Salmon / GENCODE: gene_id (with version) and symbol, like the Tau22 tables
+    if (!is.null(gi) && "Protein" %in% names(d)) {
+      k <- match(d$Protein, gi$row)
+      d <- cbind(data.frame(gene_id = gi$gene_id[k], symbol = gi$symbol[k], stringsAsFactors = FALSE), d[, setdiff(names(d), "Protein"), drop = FALSE])
+      d$gene_id[is.na(d$gene_id)] <- d$symbol[is.na(d$gene_id)]
+      return(d)
+    }
+    as_names(d)
   }
   show_tbl <- function(d) {                                   # p-values in scientific notation for the screen (the CSV keeps the numbers)
     for (k in intersect(c("pvalue", "padj", "P.Value", "adj.P.Val"), names(d))) d[[k]] <- ifelse(is.na(d[[k]]), "NA", formatC(d[[k]], format = "e", digits = 2))
