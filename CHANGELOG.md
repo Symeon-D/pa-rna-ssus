@@ -86,3 +86,10 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - Filter: DESeq2-style option (count >= N in the smallest group size).
 - SVA: numeric covariates are z-scored, collinear null models are reported, job errors show the real error line.
 - Empty fold change = 1; `plot_ma` no longer fails on NA; heatmap opens on the selected gene sets.
+
+### Round 4
+- DE: option "Omnibus LRT first, then Wald post-hoc" (limma/edgeR: omnibus F-test): an omnibus test over all contrasts is listed first; optional gating of the post-hoc calls to omnibus-significant genes (the workflow of the Tau22 report).
+- Heatmap: "Order & cluster by group" button (genes clustered, samples clustered inside each group); default source is the selected gene sets.
+- Sample info: reorderable group table; the samples of every plot follow the group order.
+- Filter default is the DESeq2 recipe; fixed seed 1999 (the seed input is gone); the non-integer warning is skipped for Salmon; DT size warning threshold raised.
+- Removed two help texts in the Data tab.

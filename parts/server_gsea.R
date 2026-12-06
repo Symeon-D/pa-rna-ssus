@@ -42,7 +42,7 @@ observeEvent(input$run_gsea, {
     list(fit = fit, orgdb = input$ora_org, onts = input$gsea_ont, coefs = input$gsea_contrasts,
          stats_list = stats_list, id_type = id_keytype(idt),
          min_size = nn_or(input$gsea_min, 1), max_size = nn_or(input$gsea_max, 1e6), nperm = nn_or(input$gsea_nperm, 10000),
-         padj_filter = nn(input$gsea_padj), seed = input$global_seed %||% 42, save_dir = out),
+         padj_filter = nn(input$gsea_padj), seed = SEED, save_dir = out),
     on_done = function(res) {
       gsea_res(res); gsea_dir(out); gsea_padj_used(if (is.null(padj_run)) NA_real_ else padj_run)
       if (dir.exists(out)) addResourcePath(paste0("gseares_", session$token), out)

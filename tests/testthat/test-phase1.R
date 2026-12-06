@@ -299,3 +299,10 @@ test_that("read_salmon_raw + salmon_summarise reproduce read_salmon_dir for tran
   a <- salmon_summarise(raw, "mouse", level = "transcript"); b <- read_salmon_dir(root, "mouse", level = "transcript")
   expect_equal(a$counts, b$counts)
 })
+
+test_that("fractional counts only warn when integers are expected; the seed is fixed", {
+  m <- matrix(c(1.5, 2.25, 3.1, 4.7), 2, dimnames = list(c("a", "b"), c("s1", "s2")))
+  expect_true(any(grepl("not integers", check_counts(m))))
+  expect_false(any(grepl("not integers", check_counts(m, integer_check = FALSE))))
+  expect_identical(SEED, 1999L)
+})

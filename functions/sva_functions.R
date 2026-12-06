@@ -159,7 +159,7 @@ scale_numeric_cols <- function(md, cols) {
 
 # protect: variables of interest (only in the full model); adjust: known technical covariates (full AND null model,
 # as recommended: the null model holds the adjustment variables only)
-run_sva <- function(m, md, protect, adjust = character(0), method = "leek", n_sv = NULL, seed = 2026) {
+run_sva <- function(m, md, protect, adjust = character(0), method = "leek", n_sv = NULL, seed = SEED) {
   if (anyNA(m)) stop("SVA needs a matrix without missing values (run imputation first).")
   md <- scale_numeric_cols(md, c(protect, adjust))
   m <- m[apply(m, 1, stats::var) > 0, , drop = FALSE]
@@ -259,7 +259,7 @@ ruv_controls <- function(counts, md, protect, n_ctrl = 1000) {
 # engine: "svaseq" | "ruvg" | "ruvs" | "ruvr". counts: genes x samples (filtered); md: sample sheet (rownames = samples)
 # Same return shape as run_sva(): list(n_est, n_used, sv) so the Batch & SVA tab and the DE design can use it unchanged.
 run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, md, protect, adjust = character(0),
-                          method = "leek", n_sv = NULL, n_ctrl = 1000, seed = 2026) {
+                          method = "leek", n_sv = NULL, n_ctrl = 1000, seed = SEED) {
   engine <- match.arg(engine)
   counts <- round(as.matrix(counts)); counts <- counts[rowSums(counts) > 0, , drop = FALSE]
   md <- scale_numeric_cols(md[colnames(counts), , drop = FALSE], c(protect, adjust))

@@ -22,7 +22,7 @@ build_go_pathways <- function(orgdb = "org.Mm.eg.db", ont = "BP", id_type = "SYM
 # Runs run_fgsea() for several ontologies; returns list(ontology -> list(contrast -> data.table))
 # Either `fit` (limma) or `stats_list` (named list contrast -> named ranking vector) is given.
 run_fgsea_app <- function(fit = NULL, orgdb, onts = "BP", coefs = NULL, min_size = 10, max_size = 500,
-                          nperm = 10000, padj_filter = NULL, seed = 42, save_dir = NULL,
+                          nperm = 10000, padj_filter = NULL, seed = SEED, save_dir = NULL,
                           stats_list = NULL, id_type = "SYMBOL") {
   out <- list()
   for (o in onts) {

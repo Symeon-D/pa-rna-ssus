@@ -50,8 +50,7 @@ salmon_opts_ui <- function() {
               selected = if (length(rel)) "gencode" else "orgdb"),
   conditionalPanel("input.salmon_annot == 'gencode'",
     selectInput("gencode_release", "GENCODE release", c("auto (best match to your files)" = "auto", rel))),
-  fileInput("tx2gene_file", "Transcript-to-gene table (optional, overrides the annotation)", width = "100%"),
-  helpText("The files are read once; changing these options applies them to the loaded data."))
+  fileInput("tx2gene_file", "Transcript-to-gene table (optional, overrides the annotation)", width = "100%"))
 }
 observeEvent(input$organism, {
   rel <- gencode_releases(input$organism)
@@ -67,10 +66,6 @@ output$log2_ui <- renderUI({
     tagList(
       checkboxInput("to_symbol", "Convert Ensembl / Entrez ids to gene symbols", FALSE),
       helpText("Counts of ids that map to the same symbol are added up.")))
-})
-
-output$filter_ui <- renderUI({
-  helpText("Low-count filtering and normalization are in tab 2.")
 })
 
 output$gene_col_ui <- renderUI({
@@ -146,7 +141,7 @@ counts_read <- reactive({
   if (nrow(m) < 2 || ncol(m) < 2) { det_fmt(""); read_fail("count data", "it contains fewer than 2 genes or samples.") }
   det_fmt(paste(c(r$note, r$extra), collapse = " | "))
   id_label(if (!is.null(r$id_name) && nzchar(r$id_name)) r$id_name else "Gene")
-  w <- check_counts(m)
+  w <- check_counts(m, integer_check = in_mode() != "salmon_zip")      # Salmon estimates are fractional by nature
   if (length(w)) showNotification(paste(w, collapse = " "), type = "warning", duration = 15)
   if (isTRUE(input$to_symbol)) {
     sym <- tryCatch(ids_to_symbol(rownames(m), input$organism, r$symbol_map), error = function(e) {
@@ -249,12 +244,16 @@ all_matched <- reactive({
   req(expr_raw(), sample_meta())
   intersect(colnames(expr_raw()), rownames(sample_meta()))
 })
+# order of the groups (changed with the arrows in the Sample info tab): the samples of every plot follow it
+group_order_rv <- reactiveVal(character(0))
 common <- reactive({
   cs <- setdiff(all_matched(), excluded())
   validate(need(length(cs) > 1, if (length(all_matched()) > 1 && length(excluded()))
                   "Fewer than two samples are left: restore some samples in the 'Sample info' tab."
                 else "No overlap between expression column names and sample names."))
-  cs
+  g <- sample_meta()[cs, "Group"]; ord <- group_order_rv()
+  lv <- unique(g); lv <- c(intersect(ord, lv), setdiff(lv, ord))
+  cs[order(match(g, lv))]                       # group by group in the chosen order (the order inside a group is kept)
 })
 
 observeEvent(input$excl_restore_all, excluded(character(0)))
@@ -822,7 +821,23 @@ observeEvent(input$meta_dt_colrename, {
   attr(d, "src") <- df_key(meta_base()); meta_work(d); meta_hdr(meta_hdr() + 1)
 })
 
-output$group_counts <- renderTable({
+output$group_order_ui <- renderUI({
   md <- sample_meta()[common(), , drop = FALSE]
-  as.data.frame(table(Group = md$Group), responseName = "Samples")
+  lv <- group_levels_all(); n <- length(lv)
+  btn <- function(i, act, label, disabled) tags$button(type = "button", class = "btn btn-xs btn-default", disabled = if (disabled) NA else NULL,
+                                                      onclick = sprintf("groupAct(%d,'%s')", i, act), label)
+  rows <- lapply(seq_len(n), function(i) tags$tr(
+    tags$td(lv[i]), tags$td(sum(md$Group == lv[i])),
+    tags$td(btn(i, "up", HTML("&#9650;"), i == 1), btn(i, "down", HTML("&#9660;"), i == n))))
+  tagList(helpText("Move a group up or down: the samples of the plots (QC, normalization, heatmap ...) are shown group by group in this order."),
+          tags$table(class = "table table-condensed", style = "width:auto;",
+                     tags$thead(tags$tr(tags$th("Group"), tags$th("Samples"), tags$th(""))), tags$tbody(rows)))
+})
+observeEvent(input$g_action, {
+  a <- input$g_action; lv <- group_levels_all(); n <- length(lv); i <- a$i
+  if (is.null(i) || i < 1 || i > n) return()
+  idx <- seq_len(n)
+  if (a$a == "up" && i > 1) idx[c(i - 1, i)] <- idx[c(i, i - 1)]
+  if (a$a == "down" && i < n) idx[c(i, i + 1)] <- idx[c(i + 1, i)]
+  group_order_rv(lv[idx])
 })

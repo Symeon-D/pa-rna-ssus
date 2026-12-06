@@ -26,6 +26,7 @@ library(base64enc)  # 'Open in ORA-cle' links
 library(DT)         # editable data tables
 
 options(shiny.maxRequestSize = Inf)
+options(DT.warn.size = 1e7)      # the tables are capped (3000 rows) and need the client-side mode for the eye icons
 
 # All analysis functions (yours + helpers) are loaded into the global environment
 for (f in sort(list.files("functions", pattern = "\\.R$", full.names = TRUE))) source(f)

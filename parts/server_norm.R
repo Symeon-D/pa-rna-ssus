@@ -9,8 +9,8 @@ output$norm_side_ui <- renderUI({
                    hr(), uiOutput("qc_opts_ui")))
   tagList(
     h4("A. Low-count filter"),
-    selectInput("flt_method", "Method", c("edgeR filterByExpr" = "edger",
-                                          "DESeq2 recipe: count >= N in the smallest group's number of samples" = "deseq2")),
+    selectInput("flt_method", "Method", c("DESeq2 recipe: count >= N in the smallest group's number of samples" = "deseq2",
+                                          "edgeR filterByExpr" = "edger"), selected = "deseq2"),
     conditionalPanel("input.flt_method == 'edger'",
       helpText("Keeps genes with enough counts (as CPM) in at least as many samples as the smallest group."),
       numericInput("flt_min_count", "Min count (in the CPM-equivalent)", 10, min = 0, step = 1),

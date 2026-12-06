@@ -16,12 +16,12 @@ counts_to_logcpm <- function(counts, prior = 2) {
 }
 
 # basic sanity checks on a count matrix; returns a character vector of warnings (empty = fine)
-check_counts <- function(m) {
+check_counts <- function(m, integer_check = TRUE) {
   w <- character(0)
   if (anyNA(m)) w <- c(w, "The table contains missing values; they are treated as 0.")
   if (any(m < 0, na.rm = TRUE)) w <- c(w, "Negative values found: this does not look like a raw count matrix.")
   nz <- m[is.finite(m) & m > 0]
-  if (length(nz) && mean(abs(nz - round(nz)) > 1e-6) > 0.05)
+  if (integer_check && length(nz) && mean(abs(nz - round(nz)) > 1e-6) > 0.05)
     w <- c(w, "Many values are not integers: raw counts are expected (use 'Pre-normalised table' for CPM/TPM or log values; Salmon estimates are fine).")
   if (any(colSums(m, na.rm = TRUE) == 0)) w <- c(w, "At least one sample has no counts at all.")
   w

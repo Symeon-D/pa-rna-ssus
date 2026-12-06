@@ -4,6 +4,8 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
+SEED <- 1999L        # fixed seed of every random step (SVA, GSEA permutations ...), so results are reproducible
+
 read_table_any <- function(path, name) {
   ext <- tolower(tools::file_ext(name))
   if (ext %in% c("xlsx", "xls")) {

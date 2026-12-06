@@ -18,10 +18,15 @@
   output$de_test_ui <- renderUI({
     app_gen()
     eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
-    if (eng == "deseq2") return(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test. The fold change below is applied as a cut-off on the calls."))
+    om <- tagList(
+      checkboxInput("de_omnibus", if (eng == "deseq2") "Omnibus LRT first, then Wald post-hoc (like one-way ANOVA + post hoc)"
+                                  else "Omnibus F-test first, then post-hoc contrasts (like one-way ANOVA + post hoc)", isolate(input$de_omnibus) %||% FALSE),
+      conditionalPanel("input.de_omnibus", checkboxInput("de_omnibus_gate",
+        "Call post-hoc differences only for genes significant in the omnibus test", isolate(input$de_omnibus_gate) %||% FALSE)))
+    if (eng == "deseq2") return(tagList(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test. The fold change below is applied as a cut-off on the calls."), om))
     ch <- if (eng == "edger") c("QL F-test" = "eBayes", "glmTreat (min. fold change)" = "treat")
           else c("eBayes" = "eBayes", "treat (min. fold change)" = "treat")
-    radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE)
+    tagList(radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE), om)
   })
 
   # voom already models the mean-variance trend, so trend = FALSE for counts; limma-trend (TRUE) for log values
@@ -399,6 +404,16 @@
     tryCatch({
       cdf <- contrasts_rv()
       validate(need(nrow(cdf) > 0, "Add at least one contrast first."))
+      om_name <- NULL
+      if (isTRUE(input$de_omnibus)) {            # omnibus test over every ordinary contrast, listed first
+        tn <- cdf$name[cdf$type != "F"]
+        if (length(tn) < 2) showNotification("The omnibus test needs at least two contrasts: it is skipped.", type = "warning")
+        else {
+          om_name <- "Omnibus test"
+          cdf <- rbind(data.frame(name = om_name, expr = paste(tn, collapse = " | "), type = "F",
+                                  explain = "Omnibus test over all contrasts", stringsAsFactors = FALSE)[, names(cdf), drop = FALSE], cdf)
+        }
+      }
       d <- de_design()
       ne <- nonEstimable(d)
       if (!is.null(ne)) stop("Design is not full rank; confounded: ", paste(ne, collapse = ", "))
@@ -420,6 +435,12 @@
                       lfc = log2(fc_val()), dt_method = input$dt_method %||% "separate",
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
                       progress = function(m) setProgress(detail = m)))
+      if (!is.null(om_name) && isTRUE(input$de_omnibus_gate) && om_name %in% colnames(res$dt)) {   # post-hoc calls only where the omnibus test is significant
+        dtm <- res$dt; ns <- dt_matrix(dtm)[, om_name] == 0
+        for (cn in res$single_names) dtm[ns, cn] <- 0L
+        res$dt <- dtm
+        res$engine <- paste(res$engine, "(post-hoc calls limited to omnibus-significant genes)")
+      }
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)

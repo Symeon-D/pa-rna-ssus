@@ -31,7 +31,6 @@ tab_data <- function() {
       column(3, wellPanel(style = "max-height: 86vh; overflow-y: auto;",
         h4("Upload"),
         actionButton("load_demo", "Load demo data", icon = icon("flask"), class = "btn-info"),
-        numericInput("global_seed", "Random seed (used by every module)", 42, width = "100%"),
         hr(),
         selectInput("input_mode", "Input type", INPUT_MODES, selected = "counts"),
         selectInput("organism", "Organism", organism_choices(), selected = "mouse"),
@@ -43,7 +42,6 @@ tab_data <- function() {
         uiOutput("sample_col_ui"),
         h4("Group definition"),
         uiOutput("group_vars_ui"),
-        uiOutput("filter_ui"),
         uiOutput("group_colors_ui"))),
       # ---- right: the uploaded data (QC, outliers, filtering and normalization are in tab 2) ----
       column(9, tabsetPanel(id = "data_tabs", selected = "Expression data",
@@ -54,6 +52,7 @@ tab_data <- function() {
                  uiOutput("expr_cap_note"),
                  DT::DTOutput("expr_dt")),
         tabPanel("Sample info (with Group)", br(),
+                 tags$script(HTML("function groupAct(i, a) { Shiny.setInputValue('g_action', {i: i, a: a, t: Date.now()}, {priority: 'event'}); }")),
                  helpText("Double-click a cell to fix a value; click a header to rename the column. ",
                           "Samples are matched to the expression columns by name."),
                  wellPanel(style = "padding:10px;",
@@ -65,7 +64,7 @@ tab_data <- function() {
                             "Changing the list resets the filter, normalization, imputation and the analysis results."),
                    actionButton("excl_restore_all", "Restore all samples", class = "btn-sm"),
                    uiOutput("excl_status")),
-                 DT::DTOutput("meta_dt"), br(), h5("Groups"), tableOutput("group_counts"))))
+                 DT::DTOutput("meta_dt"), br(), h5("Groups (order of the samples in the plots)"), uiOutput("group_order_ui"))))
     )
   )
 }
