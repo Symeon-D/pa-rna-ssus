@@ -206,6 +206,8 @@ test_that("every DE engine returns the common result shape", {
   calls <- setNames(dt_matrix(r$dt)[, 1], rownames(r$dt)); expect_s3_class(plot_ma(r$tops[[1]], calls), "ggplot")
   r3 <- run_de_engine("deseq2", log2(m + 1), des, cm, counts = m); chk(r3)       # joint F-test = likelihood-ratio test
   expect_true(all(is.finite(r3$tops[["joint"]]$P.Value)))
+  rt <- run_de_engine("deseq2", log2(m + 1), des, cm2, counts = m, test = "treat", fc = 1.5, lfc = log2(1.5))
+  expect_match(rt$engine, "lfcThreshold"); expect_equal(names(rt$n_untested), c("A vs B", "C vs B"))
   expect_error(run_de_engine("edger", log2(m + 1), des, cm2), "raw counts")
 })
 

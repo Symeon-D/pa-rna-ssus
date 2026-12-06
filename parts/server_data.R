@@ -373,12 +373,11 @@ output$qc_stage_ui <- renderUI({
                selected = if (!is.null(filt_rv())) "filtered" else "raw", inline = TRUE)
 })
 # QC plots: samples in the order of the file (default) or grouped by group in the order set in the Sample info tab (button)
-qc_by_group <- reactiveVal(FALSE)
-observeEvent(input$qc_order_btn, qc_by_group(!qc_by_group()))
-output$qc_order_ui <- renderUI(actionButton("qc_order_btn", if (qc_by_group()) "Samples grouped by group (click for file order)" else "Order samples by group",
-                                            class = if (qc_by_group()) "btn-sm btn-primary" else "btn-sm btn-default"))
+qc_by_group <- reactive(!identical(input$qc_order, "file"))        # the dropdown of the QC plot options (default: grouped)
+output$qc_order_ui <- renderUI(selectInput("qc_order", "Order of the samples in the plots",
+  c("Grouped, in the group order of the Sample info tab" = "group", "Order of the sample / expression file" = "file"), selected = "group"))
 qc_sort <- function(m) {
-  if (!isTRUE(qc_by_group())) return(m)
+  if (!qc_by_group()) return(m)
   g <- sample_meta()[colnames(m), "Group"]
   m[, order(match(g, group_levels_all())), drop = FALSE]
 }
@@ -703,16 +702,19 @@ excl_click_js <- function(id) sprintf("
   });
   function lock() { cont.find('thead th:first-child').attr('contenteditable', 'false').css({cursor: 'default'}); }
   lock(); table.on('draw.dt', lock);", id)
+# server-side tables: the clicked gene is sent by NAME (the row index of the page is not the row of the data)
+excl_click_name_js <- function(id) sprintf("
+  var cont = $(table.table().container());
+  cont.on('click', 'tbody td:first-child', function() {
+    var d = table.row($(this).closest('tr')).data(); if (!d) return;
+    Shiny.setInputValue('%s_excl', {gene: String(d[1]), t: Date.now()}, {priority: 'event'});
+  });
+  function lock() { cont.find('thead th:first-child').attr('contenteditable', 'false').css({cursor: 'default'}); }
+  lock(); table.on('draw.dt', lock);", id)
 excl_row_cb <- DT::JS("function(row, data) { $(row).toggleClass('row-excl', String(data[0]).indexOf('excl-on') > -1); }")
 send_icons <- function(id, hidden, what)
   session$sendCustomMessage("excl_icons", list(id = id, html = as.list(excl_icon_html(hidden, what))))
 
-# a client-side table of every gene is too big for the browser: the most expressed genes are shown (the search works inside them)
-EXPR_DT_ROWS <- 3000
-expr_shown <- function(m) {
-  if (nrow(m) <= EXPR_DT_ROWS) return(m)
-  m[sort(order(rowMeans(m, na.rm = TRUE), decreasing = TRUE)[seq_len(EXPR_DT_ROWS)]), , drop = FALSE]
-}
 expr_df <- function(m) {
   d <- data.frame(excl_icon_html(rownames(m) %in% isolate(excl_gene()), "gene"), rownames(m), m,
                   check.names = FALSE, stringsAsFactors = FALSE)
@@ -722,31 +724,26 @@ expr_df <- function(m) {
 output$expr_dt <- DT::renderDT({
   expr_hdr(); expr_base()
   m <- isolate(expr_raw()); req(m)
-  d <- expr_df(expr_shown(m))
+  d <- expr_df(m)
   DT::datatable(d, rownames = FALSE, selection = "none", escape = -1,
                 editable = list(target = "cell", disable = list(columns = 0)),
-                class = "compact stripe nowrap", callback = DT::JS(paste(header_rename_js("expr_dt"), excl_click_js("expr_dt"), sep = "\n")),
+                class = "compact stripe nowrap", callback = DT::JS(paste(header_rename_js("expr_dt"), excl_click_name_js("expr_dt"), sep = "\n")),
                 options = list(scrollX = TRUE, scrollY = "52vh", pageLength = 50, ordering = FALSE,   # headers are editable, so no sorting
-                               lengthMenu = c(25, 50, 100, 500), deferRender = TRUE, rowCallback = excl_row_cb)) %>%
+                               lengthMenu = c(25, 50, 100, 500), rowCallback = excl_row_cb)) %>%
     DT::formatRound(columns = seq_len(ncol(d))[-(1:2)], digits = 3)
-}, server = FALSE)     # client-side table: the icons are changed in the browser, a server-side redraw would undo them
+}, server = TRUE)      # server-side: the browser only gets the visible page, however many genes there are
 proxy_expr <- DT::dataTableProxy("expr_dt")
-output$expr_cap_note <- renderUI({
-  m <- tryCatch(expr_raw(), error = function(e) NULL); req(m)
-  if (nrow(m) > EXPR_DT_ROWS)
-    helpText(sprintf("Showing the %d most expressed of %d genes (the table would be too large for the browser). All genes are used in the analysis.", EXPR_DT_ROWS, nrow(m)))
-})
 
 observeEvent(input$expr_dt_excl, {
-  m <- expr_shown(expr_raw()); nm <- rownames(m)[input$expr_dt_excl$row]; req(length(nm) == 1, !is.na(nm))
+  nm <- as.character(input$expr_dt_excl$gene); req(length(nm) == 1, !is.na(nm), nm %in% rownames(expr_raw()))
   ex <- excl_gene(); ex <- if (nm %in% ex) setdiff(ex, nm) else union(ex, nm)
   excl_gene_rv(list(src = stage_key(expr_base()), names = ex))
 })
 observeEvent(input$excl_gene_restore, excl_gene_rv(list(src = stage_key(expr_base()), names = character(0))))
-observe({                     # keep the icons / faded rows in step with the hidden set
-  ex <- excl_gene(); m <- isolate(tryCatch(expr_raw(), error = function(e) NULL)); req(m)
-  m <- expr_shown(m); send_icons("expr_dt", rownames(m) %in% ex, "gene")
-})
+observeEvent(excl_gene(), {     # redraw the current page (search and page are kept) so the icons follow the hidden set
+  m <- tryCatch(expr_raw(), error = function(e) NULL); req(m)
+  DT::replaceData(proxy_expr, expr_df(m), resetPaging = FALSE, rownames = FALSE)
+}, ignoreInit = TRUE)
 output$excl_gene_ui <- renderUI({
   n <- length(excl_gene()); req(n > 0)
   div(class = "alert alert-warning", style = "padding:6px; font-size:12px;",
@@ -756,9 +753,8 @@ output$excl_gene_ui <- renderUI({
 
 observeEvent(input$expr_dt_cell_edit, {
   info <- input$expr_dt_cell_edit; m <- expr_raw()
-  pos <- match(rownames(expr_shown(m)), rownames(m))               # row of the table -> row of the matrix
   for (k in seq_len(nrow(info))) {
-    r <- pos[info$row[k]]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
+    r <- info$row[k]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
     if (j == 1) {                                             # gene / protein name
       if (!nzchar(v) || v %in% rownames(m)[-r]) showNotification("Names must be non-empty and unique.", type = "warning")
       else {
@@ -772,7 +768,7 @@ observeEvent(input$expr_dt_cell_edit, {
     }
   }
   attr(m, "src") <- stage_key(expr_base()); expr_work(m)
-  DT::replaceData(proxy_expr, expr_df(expr_shown(m)), resetPaging = FALSE, rownames = FALSE)
+  DT::replaceData(proxy_expr, expr_df(m), resetPaging = FALSE, rownames = FALSE)
 })
 observeEvent(input$expr_dt_colrename, {
   a <- input$expr_dt_colrename; m <- expr_raw(); j <- a$col; nm <- a$name      # column 0 is the eye icon

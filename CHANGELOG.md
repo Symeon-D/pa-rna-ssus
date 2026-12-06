@@ -92,3 +92,8 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - Sample info: reorderable group table (also orders the groups of the heatmap). QC plot options: button "Order samples by group" (default: file order).
 - Filter default is the DESeq2 recipe; fixed seed 1999 (the seed input is gone); the non-integer warning is skipped for Salmon; DT size warning threshold raised.
 - Removed two help texts in the Data tab.
+
+### Round 5
+- Expression table is server-side (no size warning, no row cap); the eye icons send the gene name and the page is redrawn in place.
+- Filter method renamed DESeq2 with a plain explanation; QC sample order is a dropdown (group order default / file order).
+- DESeq2: fold change either inside the test (lfcThreshold) or applied after it (default); notes on untested genes (NA adjusted p) and significant genes with mean count below 10.

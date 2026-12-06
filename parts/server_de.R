@@ -14,7 +14,7 @@
     radioButtons("de_engine", "Engine", DE_ENGINES, selected = "voom")
   })
 
-  # the test options belong to the engine: limma eBayes / treat, edgeR QL F-test / glmTreat, DESeq2 has none (Wald, LRT for F-tests)
+  # the test options belong to the engine: limma eBayes / treat, edgeR QL F-test / glmTreat, DESeq2 lfcThreshold in or after the test
   output$de_test_ui <- renderUI({
     app_gen()
     eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
@@ -23,7 +23,11 @@
                                   else "Omnibus F-test first, then post-hoc contrasts (like one-way ANOVA + post hoc)", isolate(input$de_omnibus) %||% FALSE),
       conditionalPanel("input.de_omnibus", checkboxInput("de_omnibus_gate",
         "Call post-hoc differences only for genes significant in the omnibus test", isolate(input$de_omnibus_gate) %||% FALSE)))
-    if (eng == "deseq2") return(tagList(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test. The fold change below is applied as a cut-off on the calls."), om))
+    if (eng == "deseq2") return(tagList(
+      helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test."),
+      selectInput("de_test", NULL, c("Fold change in the statistical test (lfcThreshold)" = "treat",
+                                     "Fold change threshold after the statistical test" = "eBayes"),
+                  selected = if (identical(isolate(input$de_test), "treat")) "treat" else "eBayes", width = "100%"), om))
     ch <- if (eng == "edger") c("QL F-test" = "eBayes", "glmTreat (min. fold change)" = "treat")
           else c("eBayes" = "eBayes", "treat (min. fold change)" = "treat")
     tagList(radioButtons("de_test", NULL, ch, selected = isolate(input$de_test) %||% "eBayes", inline = TRUE), om)
@@ -442,6 +446,7 @@
         res$engine <- paste(res$engine, "(post-hoc calls limited to omnibus-significant genes)")
       }
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
+      if (!is.null(cnt)) res$base_mean <- rowMeans(cnt, na.rm = TRUE)      # mean raw count per gene (low-expression note)
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)
       res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
@@ -462,9 +467,17 @@
       tags$td(tags$a(icon("download"), href = csv_data_uri(as_names(r$tops[[cn]])),
                      download = paste0("limma_", fname(cn), ".csv"), class = "btn btn-xs btn-default",
                      title = "Full limma result of this contrast"))))
-    tags$table(class = "table table-condensed table-hover", style = "width:auto;",
-      tags$thead(tags$tr(tags$th("Contrast"), tags$th("Up"), tags$th("Down"), tags$th("NS"), tags$th(""))),
-      tags$tbody(rows))
+    low <- if (is.null(r$base_mean)) NULL else vapply(colnames(m), function(cn) sum(r$base_mean[rownames(m)[m[, cn] != 0]] < 10, na.rm = TRUE), numeric(1))
+    tagList(
+      tags$table(class = "table table-condensed table-hover", style = "width:auto;",
+        tags$thead(tags$tr(tags$th("Contrast"), tags$th("Up"), tags$th("Down"), tags$th("NS"), tags$th(""))),
+        tags$tbody(rows)),
+      if (!is.null(low) && any(low > 0))
+        helpText("Significant genes with a mean raw count below 10 (check their counts before using them in a figure): ",
+                 paste0(names(low)[low > 0], " (", low[low > 0], ")", collapse = ", "), "."),
+      if (!is.null(r$n_untested) && any(r$n_untested > 0))
+        helpText("Genes DESeq2 could not test (adjusted p-value NA: Cook's-distance outlier or independent filtering; counted as not significant): ",
+                 paste0(names(r$n_untested), " (", r$n_untested, ")", collapse = ", "), "."))
   })
 
   # model parameters: directly under the contrasts matrix, above the F-test block

@@ -49,7 +49,6 @@ tab_data <- function() {
                  helpText("Double-click a cell to edit it. Click a column header to rename the column (Enter to confirm). ",
                           "Click the eye icon at the start of a row to hide that gene from the analysis (e.g. rRNA, mitochondrial or spike-in genes); use the search box to find them."),
                  uiOutput("excl_gene_ui"),
-                 uiOutput("expr_cap_note"),
                  DT::DTOutput("expr_dt")),
         tabPanel("Sample info (with Group)", br(),
                  tags$script(HTML("function groupAct(i, a) { Shiny.setInputValue('g_action', {i: i, a: a, t: Date.now()}, {priority: 'event'}); }")),
