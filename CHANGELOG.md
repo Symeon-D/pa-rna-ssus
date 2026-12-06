@@ -89,6 +89,6 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 
 ### Round 4
 - DE: option "Omnibus LRT first, then Wald post-hoc" (limma/edgeR: omnibus F-test): an omnibus test over all contrasts is listed first; optional gating of the post-hoc calls to omnibus-significant genes (the workflow of the Tau22 report).
-- Sample info: reorderable group table; the samples of every plot follow the group order.
+- Sample info: reorderable group table (also orders the groups of the heatmap). QC plot options: button "Order samples by group" (default: file order).
 - Filter default is the DESeq2 recipe; fixed seed 1999 (the seed input is gone); the non-integer warning is skipped for Salmon; DT size warning threshold raised.
 - Removed two help texts in the Data tab.

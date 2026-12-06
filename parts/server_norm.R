@@ -109,8 +109,8 @@ before_vals <- reactive(counts_to_logcpm(cnt_input()))
 # current state of the data for the density / RLE plots in the QC grid: normalised values when applied, else the filtered counts as log2 CPM
 qc_norm_vals <- reactive({
   r <- nf_rv()
-  if (!is.null(r)) list(v = r$values, title = paste("After:", norm_label()), xlab = r$scale)
-  else list(v = counts_to_logcpm(cnt_input()), title = if (is.null(cnt_filt())) "Before filter and normalization (log2 CPM)" else "Filtered, not normalized (log2 CPM)", xlab = "log2 CPM")
+  if (!is.null(r)) list(v = qc_sort(r$values), title = paste("After:", norm_label()), xlab = r$scale)
+  else list(v = qc_sort(counts_to_logcpm(cnt_input())), title = if (is.null(cnt_filt())) "Before filter and normalization (log2 CPM)" else "Filtered, not normalized (log2 CPM)", xlab = "log2 CPM")
 })
 nm_tbl <- reactive({
   cn <- cnt_input(); d <- data.frame(Sample = colnames(cn), Group = unname(grp_vec()[colnames(cn)]),

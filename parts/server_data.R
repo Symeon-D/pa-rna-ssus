@@ -251,9 +251,7 @@ common <- reactive({
   validate(need(length(cs) > 1, if (length(all_matched()) > 1 && length(excluded()))
                   "Fewer than two samples are left: restore some samples in the 'Sample info' tab."
                 else "No overlap between expression column names and sample names."))
-  g <- sample_meta()[cs, "Group"]; ord <- group_order_rv()
-  lv <- unique(g); lv <- c(intersect(ord, lv), setdiff(lv, ord))
-  cs[order(match(g, lv))]                       # group by group in the chosen order (the order inside a group is kept)
+  cs
 })
 
 observeEvent(input$excl_restore_all, excluded(character(0)))
@@ -295,7 +293,10 @@ output$data_status <- renderUI({
 })
 
 # ---------------- group colours (set here, used by QC and heatmap) ----------------
-group_levels_all <- reactive(unique(sample_meta()[common(), "Group"]))
+group_levels_all <- reactive({
+  lv <- unique(sample_meta()[common(), "Group"]); ord <- group_order_rv()
+  c(intersect(ord, lv), setdiff(lv, ord))                      # the order set in the Sample info tab
+})
 
 output$group_colors_ui <- renderUI({
   lv <- group_levels_all(); d <- auto_colors(lv)
@@ -371,6 +372,16 @@ output$qc_stage_ui <- renderUI({
   radioButtons("qc_stage", "Data shown in the QC plots", ch,
                selected = if (!is.null(filt_rv())) "filtered" else "raw", inline = TRUE)
 })
+# QC plots: samples in the order of the file (default) or grouped by group in the order set in the Sample info tab (button)
+qc_by_group <- reactiveVal(FALSE)
+observeEvent(input$qc_order_btn, qc_by_group(!qc_by_group()))
+output$qc_order_ui <- renderUI(actionButton("qc_order_btn", if (qc_by_group()) "Samples grouped by group (click for file order)" else "Order samples by group",
+                                            class = if (qc_by_group()) "btn-sm btn-primary" else "btn-sm btn-default"))
+qc_sort <- function(m) {
+  if (!isTRUE(qc_by_group())) return(m)
+  g <- sample_meta()[colnames(m), "Group"]
+  m[, order(match(g, group_levels_all())), drop = FALSE]
+}
 # raw counts of the samples in use (count inputs only) and the matrix behind the QC plots
 counts_aligned <- reactive({
   cb <- counts_base(); req(!is.null(cb))
@@ -380,8 +391,8 @@ counts_aligned <- reactive({
 })
 grp_vec <- reactive({ md <- sample_meta(); setNames(md$Group, rownames(md)) })
 qc_matrix <- reactive({
-  if (count_mode()) return(counts_to_logcpm(counts_aligned()))
-  if (identical(input$qc_stage, "filtered") && !is.null(filt_rv())) filt_rv() else raw_aligned()
+  if (count_mode()) return(qc_sort(counts_to_logcpm(counts_aligned())))
+  qc_sort(if (identical(input$qc_stage, "filtered") && !is.null(filt_rv())) filt_rv() else raw_aligned())
 })
 pca_n <- reactive({ n <- input$pca_top_n; if (is.null(n)) 500 else if (is.na(n)) Inf else max(3, n) })
 # detection matrix for the Venn: a gene counts as detected where CPM >= threshold (count inputs), otherwise non-NA
@@ -396,6 +407,7 @@ output$qc_opts_ui <- renderUI({
   req(data_ready())
   tagList(
     h4("QC plot options"),
+    uiOutput("qc_order_ui"),
     uiOutput("qc_stage_ui"),
     h5("PCA"),
     numericInput("pca_top_n", "Top variable genes for PCA (blank = all)", 500, min = 3, step = 100),
@@ -541,12 +553,12 @@ output$dl_venn_xlsx <- downloadHandler(
 
 # count-level QC plots (count inputs)
 cnt_plots <- list(
-  lib  = function() qc_lib_size(counts_aligned(), grp_vec(), group_colors_all()),
-  det  = function() qc_detected_genes(counts_aligned(), grp_vec(), group_colors_all()),
+  lib  = function() qc_lib_size(qc_sort(counts_aligned()), grp_vec(), group_colors_all()),
+  det  = function() qc_detected_genes(qc_sort(counts_aligned()), grp_vec(), group_colors_all()),
   dens = function() { q <- qc_norm_vals(); plot_norm_density(q$v, grp_vec(), group_colors_all(), q$title, q$xlab) },
   rle  = function() { q <- qc_norm_vals(); plot_rle(q$v, grp_vec(), group_colors_all(), q$title) },
   cor  = function() qc_sample_cor(qc_matrix(), grp_vec()),
-  mv   = function() qc_mean_var(counts_aligned()),
+  mv   = function() qc_mean_var(qc_sort(counts_aligned())),
   smap = function() qc_salmon_mapping(salmon_res()$qc[salmon_res()$qc$Sample %in% common(), ], grp_vec(), group_colors_all()),
   sfld = function() { q <- salmon_res()$qc; p <- qc_salmon_fld(q[q$Sample %in% common(), ], grp_vec(), group_colors_all()); validate(need(!is.null(p), "No fragment-length files (libParams/flenDist.txt) in the upload.")); p })
 for (k in names(cnt_plots)) local({
@@ -556,7 +568,9 @@ for (k in names(cnt_plots)) local({
     function(file) ggplot2::ggsave(file, cnt_plots[[kk]](), width = 8, height = 5, dpi = 300, bg = "white"))
 })
 # ---- QC columns of the sample sheet (trimming / mapping statistics) ----
-qc_sheet_md <- reactive({ md <- sample_meta(); md[intersect(common(), rownames(md)), , drop = FALSE] })
+qc_sheet_md <- reactive({ md <- sample_meta(); cs <- intersect(common(), rownames(md))
+  if (qc_by_group()) cs <- cs[order(match(md[cs, "Group"], group_levels_all()))]
+  md[cs, , drop = FALSE] })
 output$qc_sheet_ui <- renderUI({
   cc <- tryCatch(qc_sheet_cols(qc_sheet_md()), error = function(e) NULL)
   if (is.null(cc) || (!length(cc$pct) && length(cc$funnel) < 2)) return(NULL)
@@ -571,7 +585,7 @@ output$qc_sheet_ui <- renderUI({
 output$qc_sheet_pct <- renderPlot(qc_sheet_pct(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct, grp_vec(), group_colors_all()), res = 100)
 output$qc_sheet_funnel <- renderPlot(qc_sheet_funnel(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$funnel, grp_vec(), group_colors_all()), res = 100)
 output$qc_sheet_depth <- renderPlot({ f <- qc_sheet_cols(qc_sheet_md())$funnel
-  qc_sheet_depth(qc_sheet_md(), f[[length(f)]], counts_aligned(), grp_vec(), group_colors_all()) }, res = 100)
+  qc_sheet_depth(qc_sheet_md(), f[[length(f)]], qc_sort(counts_aligned()), grp_vec(), group_colors_all()) }, res = 100)
 output$qc_sheet_flags_ui <- renderUI({
   fl <- qc_sheet_flags(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct)
   if (!nrow(fl)) helpText("No sample is more than 3 MAD from the median in any percentage column.")
