@@ -99,5 +99,5 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - DESeq2: fold change either inside the test (lfcThreshold) or applied after it (default); notes on untested genes (NA adjusted p) and significant genes with mean count below 10.
 
 ### Round 6
-- DESeq2 + Salmon: the tximport gene lengths are used as normalisation offsets (as DESeqDataSetFromTximport), tick box in the test section (default on). The 2022 comparison with the Tau22 report showed identical counts and baseMeans proportional only with the offsets.
+- DESeq2 + Salmon: the tximport gene lengths are used as normalisation offsets (as DESeqDataSetFromTximport), tick box in the test section (default on). A comparison with the Tau22 report showed identical counts and baseMeans proportional only with the offsets.
 - Volcano/MA slots of F-tests and stale slots after a new run no longer raise errors.
