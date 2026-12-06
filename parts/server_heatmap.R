@@ -105,7 +105,7 @@
         tnv <- suppressWarnings(as.numeric(tn))
         if (identical(input$hm_source, "genes") || is.na(tnv) || tnv < 1) "all" else tnv
       },
-      merge = input$merge, cluster_rows = input$cluster_rows, cluster_cols_in_groups = isTRUE(input$cluster_cols_groups),
+      merge = input$merge, cluster_rows = input$cluster_rows,
       show_row_dend = isTRUE(input$cluster_rows) && isTRUE(input$show_row_dend),
       dist_param = input$dist_param %||% "euclidean",
       hclust_param = input$hclust_param %||% "average",
@@ -274,10 +274,6 @@
     })
 
 
-  observeEvent(input$hm_group_order, {
-    updateCheckboxInput(session, "cluster_rows", value = TRUE)
-    updateCheckboxInput(session, "cluster_cols_groups", value = TRUE)
-  })
   observeEvent(input$cluster_rows, {
     if (isTRUE(input$cluster_rows)) updateCheckboxInput(session, "show_row_dend", value = TRUE)
     if (!isTRUE(input$cluster_rows)) {

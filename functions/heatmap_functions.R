@@ -170,7 +170,6 @@ my_proteomics_heat_map_build <- function(input_object,
                                          top_n = "all",
                                          merge = FALSE,
                                          cluster_rows = FALSE,
-                                         cluster_cols_in_groups = FALSE,
                                          show_row_dend = FALSE,
                                          dist_param = "euclidean",
                                          hclust_param = "average",
@@ -432,11 +431,9 @@ my_proteomics_heat_map_build <- function(input_object,
     show_heatmap_legend = FALSE, border = FALSE, use_raster = FALSE,
     rect_gp = rect_gp, cell_fun = cell_fun)
 
-  clu_grp <- isTRUE(cluster_cols_in_groups) && !isTRUE(merge)      # samples clustered inside their group (one slice per group)
   if (!side) {
     ht_args <- c(common_args, list(
-      cluster_columns = clu_grp, cluster_rows = cluster_rows,
-      clustering_distance_columns = dist_param, clustering_method_columns = hclust_param,
+      cluster_columns = FALSE, cluster_rows = cluster_rows,
       clustering_distance_rows = dist_param, clustering_method_rows = hclust_param,
       row_split = row_split, row_km = row_km,
       show_column_dend = FALSE, show_row_dend = show_row_dend,
@@ -444,9 +441,9 @@ my_proteomics_heat_map_build <- function(input_object,
       show_row_names = show_genes, row_names_side = if (identical(gene_side, "left")) "left" else "right",
       row_names_gp = gpar(fontsize = gene_font),
       top_annotation = top_annot_results$top_annot_labels,
-      column_split = if (clu_grp) factor(sample_metadata$Group, levels = unique(sample_metadata$Group)) else top_annot_results$col_split,
-      cluster_column_slices = FALSE,      # clustering inside the groups keeps the group order
-      column_gap = if (clu_grp) unit(2, "mm") else unit(top_annot_results$gap_vect, "mm"),
+      column_split = top_annot_results$col_split,
+      cluster_column_slices = TRUE,
+      column_gap = unit(top_annot_results$gap_vect, "mm"),
       show_column_names = FALSE, column_title = NULL))
     if (fixed) ht_args$width  <- unit(body_w, "mm")
     if (fixed) ht_args$height <- unit(body_h_mm, "mm")
