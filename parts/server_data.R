@@ -210,6 +210,17 @@ counts_base <- reactive({
   rename_cols(m)
 })
 
+# Salmon QC table with the sample names of the sample sheet (the same renaming as the expression columns)
+salmon_qc <- reactive({
+  q <- salmon_res()$qc; cm <- col_match()
+  if (is.null(cm) || cm$n == 0) return(q)
+  old <- q$Sample; nn <- cm$map[old]; new <- ifelse(is.na(nn), old, unname(nn)); m <- setNames(new, old)
+  fld <- attr(q, "fld"); found <- attr(q, "found")
+  q$Sample <- new
+  if (length(fld)) names(fld) <- unname(m[names(fld)])
+  attr(q, "fld") <- fld; attr(q, "found") <- found; q
+})
+
 # the matrix every downstream tab sees: log2-CPM of the counts (until the filtering / normalization step exists)
 norm_read <- reactive({
   if (demo_on()) { det_fmt("demo data (simulated, log2 CPM)"); id_label("Gene"); return(counts_to_logcpm(demo_cache()$counts)) }
@@ -230,7 +241,10 @@ expr_base <- reactive({
 meta_base <- reactive({
   if (demo_on()) return(demo_cache()$meta)
   if (is.null(input$meta_file) && in_mode() == "salmon_zip" && !is.null(salmon_res())) return(salmon_res()$meta)
-  req(input$meta_file)
+  if (is.null(input$meta_file)) {              # no sample info file: the table is built in the app, starting from the expression columns
+    m <- tryCatch(if (in_mode() == "norm") norm_read() else counts_read(), error = function(e) NULL)
+    req(m); return(data.frame(Sample = colnames(m), stringsAsFactors = FALSE))
+  }
   d <- tryCatch(read_table_any(input$meta_file$datapath, input$meta_file$name), error = function(e) e)
   if (inherits(d, "error")) read_fail("sample info file", conditionMessage(d))
   if (ncol(d) < 2 || nrow(d) < 2) read_fail("sample info file", "it needs a sample-name column and at least one variable column.")
@@ -425,7 +439,7 @@ counts_aligned <- reactive({
   validate(need(nrow(cb) > 1, "Fewer than two genes are left: restore some genes in the 'Expression data' tab."))
   cb
 })
-grp_vec <- reactive({ md <- sample_meta(); setNames(md$Group, rownames(md)) })
+grp_vec <- reactive({ md <- sample_meta(); setNames(factor(md$Group, levels = group_levels_all()), rownames(md)) })   # factor: every legend follows the group order of the Sample info tab
 qc_matrix <- reactive({
   if (count_mode()) return(qc_sort(counts_to_logcpm(counts_aligned())))
   qc_sort(if (identical(input$qc_stage, "filtered") && !is.null(filt_rv())) filt_rv() else raw_aligned())
@@ -536,7 +550,7 @@ output$qc_grid_ui <- renderUI({
     tags$details(tags$summary("Library sizes and scaling factors"), tableOutput("nm_table"),
                  downloadButton("dl_nm_table", "CSV", class = "btn-xs")),
     if (!is.null(salmon_res()) && in_mode() == "salmon_zip") {
-      sq <- salmon_res()$qc; has_map <- any(!is.na(sq$MappingRate)); has_fl <- length(attr(sq, "fld")) > 0
+      sq <- salmon_qc(); has_map <- any(!is.na(sq$MappingRate)); has_fl <- length(attr(sq, "fld")) > 0
       tagList(hr(), h4("Salmon QC"),
         if (has_map || has_fl) fluidRow(if (has_map) column(6, cq("Mapping rate", "smap")), if (has_fl) column(6, cq("Fragment length distribution", "sfld")))
         else helpText("The zip holds only quant.sf files (no aux_info/meta_info.json or libParams/flenDist.txt), so there is no Salmon QC to plot."),
@@ -595,8 +609,8 @@ cnt_plots <- list(
   rle  = function() { q <- qc_norm_vals(); plot_rle(q$v, grp_vec(), group_colors_all(), q$title) },
   cor  = function() qc_sample_cor(qc_matrix(), grp_vec()),
   mv   = function() qc_mean_var(qc_sort(counts_aligned())),
-  smap = function() qc_salmon_mapping(salmon_res()$qc[salmon_res()$qc$Sample %in% common(), ], grp_vec(), group_colors_all()),
-  sfld = function() { q <- salmon_res()$qc; p <- qc_salmon_fld(q[q$Sample %in% common(), ], grp_vec(), group_colors_all()); validate(need(!is.null(p), "No fragment-length files (libParams/flenDist.txt) in the upload.")); p })
+  smap = function() { q <- salmon_qc(); qc_salmon_mapping(q[q$Sample %in% common(), ], grp_vec(), group_colors_all()) },
+  sfld = function() { q <- salmon_qc(); p <- qc_salmon_fld(q, grp_vec(), group_colors_all(), keep = common()); validate(need(!is.null(p), "No fragment-length files (libParams/flenDist.txt) in the upload.")); p })
 for (k in names(cnt_plots)) local({
   kk <- k
   output[[paste0("cq_", kk)]] <- renderPlot({ req(data_ready()); print(cnt_plots[[kk]]()) }, res = 100)
@@ -628,7 +642,7 @@ output$qc_sheet_flags_ui <- renderUI({
   else tagList(h5("Samples beyond 3 MAD (candidates for exclusion in the 'Sample info' tab)"), tableOutput("qc_sheet_flags_tbl"))
 })
 output$qc_sheet_flags_tbl <- renderTable(qc_sheet_flags(qc_sheet_md(), qc_sheet_cols(qc_sheet_md())$pct), digits = 2)
-output$salmon_qc_tbl <- renderTable({ q <- salmon_res()$qc; q[q$Sample %in% common(), ] }, digits = 2)
+output$salmon_qc_tbl <- renderTable({ q <- salmon_qc(); q[q$Sample %in% common(), ] }, digits = 2)
 
 output$qc_bar <- renderImage({ list(src = qc_bar_path(), contentType = "image/png", width = "100%") }, deleteFile = FALSE)
 output$qc_box <- renderImage({ list(src = qc_box_path(), contentType = "image/png", width = "100%") }, deleteFile = FALSE)
@@ -889,6 +903,40 @@ observeEvent(input$meta_dt_colrename, {
   names(d)[j] <- nm
   attr(d, "src") <- df_key(meta_base()); meta_work(d); meta_hdr(meta_hdr() + 1)
 })
+
+# ---- the sample sheet can be built in the app: add / remove / move columns (an uploaded file replaces the table) ----
+output$meta_tools_ui <- renderUI({
+  d <- tryCatch(meta_raw(), error = function(e) NULL); req(d)
+  cn <- names(d); sc <- isolate(input$sample_col)
+  tagList(
+    if (ncol(d) < 2) div(class = "alert alert-info", style = "padding:6px;",
+      "The table starts with the sample names of the expression file. Add a column (e.g. Group), then double-click its cells to fill them in."),
+    div(style = "display:flex; gap:6px; align-items:flex-start; flex-wrap:wrap; margin:6px 0;",
+        actionButton("meta_add", "Add column", icon = icon("plus"), class = "btn-sm btn-default"),
+        div(style = "width:190px; margin-bottom:-15px;", selectInput("meta_colsel", NULL, setdiff(cn, sc), width = "100%")),
+        actionButton("meta_left", NULL, icon = icon("arrow-left"), class = "btn-sm btn-default", title = "Move the selected column to the left"),
+        actionButton("meta_right", NULL, icon = icon("arrow-right"), class = "btn-sm btn-default", title = "Move the selected column to the right"),
+        actionButton("meta_del", NULL, icon = icon("trash"), class = "btn-sm btn-default", title = "Remove the selected column")))
+})
+set_meta <- function(d) { attr(d, "src") <- df_key(meta_base()); meta_work(d); meta_hdr(meta_hdr() + 1) }
+observeEvent(input$meta_add, {
+  d <- meta_raw(); nm <- "New column"; k <- 1
+  while (nm %in% names(d)) { k <- k + 1; nm <- paste("New column", k) }
+  d[[nm]] <- rep("", nrow(d)); set_meta(d)
+  updateSelectInput(session, "meta_colsel", selected = nm)
+})
+observeEvent(input$meta_del, {
+  d <- meta_raw(); cn <- input$meta_colsel; req(cn %in% names(d))
+  d[[cn]] <- NULL; set_meta(d)
+})
+move_meta_col <- function(dir) {
+  d <- meta_raw(); cn <- input$meta_colsel; req(cn %in% names(d))
+  i <- match(cn, names(d)); j <- i + dir; req(j >= 1, j <= ncol(d))
+  ord <- seq_len(ncol(d)); ord[c(i, j)] <- ord[c(j, i)]
+  d <- d[, ord, drop = FALSE]; set_meta(d)
+}
+observeEvent(input$meta_left, move_meta_col(-1))
+observeEvent(input$meta_right, move_meta_col(1))
 
 output$group_order_ui <- renderUI({
   md <- sample_meta()[common(), , drop = FALSE]

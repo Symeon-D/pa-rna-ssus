@@ -217,7 +217,7 @@ my_plot_PCA_matrix <- function(expression_matrix,
   }
 
   # Apply custom colors if provided
-  if (!is.null(group_colors)) {
+  if (!is.null(group_colors) && all(unique(as.character(pca_data[[color_by]])) %in% names(group_colors))) {
     # Ensure group_colors works dynamically with whatever column is passed to color_by
     pca_plot <- pca_plot +
       scale_color_manual(values = group_colors) +

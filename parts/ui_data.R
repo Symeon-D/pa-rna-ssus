@@ -41,7 +41,7 @@ tab_data <- function() {
         uiOutput("input_ui"),
         uiOutput("gene_col_ui"),
         uiOutput("log2_ui"),
-        fileInput("meta_file", "Sample info file", width = "100%",
+        fileInput("meta_file", "Sample info file (optional)", width = "100%",
                   accept = c(".csv", ".tsv", ".txt", ".xlsx", ".xls")),
         uiOutput("sample_col_ui"),
         h4("Group definition"),
@@ -57,7 +57,7 @@ tab_data <- function() {
         tabPanel("Sample info (with Group)", br(),
                  tags$script(HTML("function groupAct(i, a) { Shiny.setInputValue('g_action', {i: i, a: a, t: Date.now()}, {priority: 'event'}); }")),
                  helpText("Double-click a cell to fix a value; click a header to rename the column. ",
-                          "Samples are matched to the expression columns by name."),
+                          "Samples are matched to the expression columns by name. Without an uploaded file the table is built here; an uploaded sample info file replaces it."),
                  wellPanel(style = "padding:10px;",
                    h5("Remove samples from the analysis"),
                    helpText(icon("eye"), " Click the eye icon at the start of a row of the table below to remove that sample; ",
@@ -67,6 +67,7 @@ tab_data <- function() {
                             "Changing the list resets the filter, normalization, imputation and the analysis results."),
                    actionButton("excl_restore_all", "Restore all samples", class = "btn-sm"),
                    uiOutput("excl_status")),
+                 uiOutput("meta_tools_ui"),
                  DT::DTOutput("meta_dt"), br(), h5("Groups (order of the samples in the plots)"), uiOutput("group_order_ui"))))
     )
   )

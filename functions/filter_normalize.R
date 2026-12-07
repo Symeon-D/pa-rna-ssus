@@ -83,6 +83,7 @@ norm_counts <- function(counts, method = c("TMM", "RLE", "upperquartile", "MOR",
 .nm_fill <- function(p, colors, kind = c("fill", "colour")) {
   kind <- match.arg(kind)
   if (is.null(colors)) return(p)
+  if (!all(unique(as.character(p$data$Group)) %in% names(colors))) return(p)       # no colour for some group: default palette
   if (kind == "fill") p + ggplot2::scale_fill_manual(values = colors, name = "Group") else p + ggplot2::scale_colour_manual(values = colors, name = "Group")
 }
 

@@ -122,3 +122,9 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - Salmon QC: the QC files are also found when they are not at the standard place below the sample folder, NaN / inf values in meta_info.json no longer break the parsing, the mapping rate falls back to mapped / processed reads, and a warning says for how many samples meta_info.json could be read. QC plots keep their legend when a group has no colour.
 - Omnibus test: one line above the contrast table (genes significant in at least one comparison, not significant, download); shown also when the post-hoc calls are limited to these genes; no longer repeated per contrast.
 - GSEA: clusterProfiler GSEA uses permutation p-values (fixes the `match.arg(method ...)` error); the Monte Carlo wording is removed.
+
+### Round 11
+- Sample info can be built in the app: without an uploaded file the table starts with the expression column names; *Add column*, a column selector with move left / right and remove. An uploaded sample info file replaces the table.
+- Salmon QC: the QC table, mapping-rate and fragment-length plots use the sample names of the sample sheet (they were matched against the long folder names before, which gave an empty table, a lone 50 % line and NA groups).
+- Legends of the QC / PCA plots follow the group order of the Sample info tab (the group vector is a factor); manual colour scales are skipped when a group has no colour (no more "No shared levels" warning).
+- Omnibus test runs over all groups (helper contrasts, removed from the results again), so it also works with a single user contrast; it is skipped only with two groups.

@@ -19,8 +19,8 @@
     app_gen()
     eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
     om <- tagList(
-      checkboxInput("de_omnibus", if (eng == "deseq2") "Also run the omnibus LRT (genes that change in any group, listed as its own table; the Wald contrasts are unchanged unless limited below)"
-                                  else "Also run the omnibus F-test (genes that change in any group, listed as its own table; the contrasts are unchanged unless limited below)", isolate(input$de_omnibus) %||% FALSE),
+      checkboxInput("de_omnibus", if (eng == "deseq2") "Also run the omnibus LRT (genes that change in any group, the Wald contrasts are unchanged unless limited below)"
+                                  else "Also run the omnibus F-test (genes that change in any group, the contrasts are unchanged unless limited below)", isolate(input$de_omnibus) %||% FALSE),
       conditionalPanel("input.de_omnibus", checkboxInput("de_omnibus_gate",
         "Call post-hoc differences only for genes significant in the omnibus test", isolate(input$de_omnibus_gate) %||% FALSE)))
     if (eng == "deseq2") return(tagList(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test."), om))
@@ -424,14 +424,19 @@
     tryCatch({
       cdf <- contrasts_rv()
       validate(need(nrow(cdf) > 0, "Add at least one contrast first."))
-      om_name <- NULL
-      if (isTRUE(input$de_omnibus)) {            # omnibus test over every ordinary contrast, listed first
-        tn <- cdf$name[cdf$type != "F"]
-        if (length(tn) < 2) showNotification("The omnibus test needs at least two contrasts: it is skipped.", type = "warning")
+      om_name <- NULL; hid <- character(0); cdf_user <- cdf
+      lv_om <- de_levels()
+      if (isTRUE(input$de_omnibus)) {            # omnibus test over ALL groups (independent of the contrasts you defined), listed first
+        if (length(lv_om) < 3) showNotification("With two groups the omnibus test is the same as the contrast: it is skipped.", type = "warning")
         else {
           om_name <- "Omnibus test"
-          cdf <- rbind(data.frame(name = om_name, expr = paste(tn, collapse = " | "), type = "F",
-                                  explain = "Omnibus test over all contrasts", stringsAsFactors = FALSE)[, names(cdf), drop = FALSE], cdf)
+          hid <- paste0(".omni ", lv_om[-1])       # helper contrasts (every group against the first): they are removed from the results again
+          tt_type <- if (any(cdf$type != "F")) cdf$type[cdf$type != "F"][1] else "t"
+          hrows <- cdf[rep(1, length(hid)), , drop = FALSE]
+          hrows$name <- hid; hrows$expr <- paste(lv_om[-1], "-", lv_om[1]); hrows$type <- tt_type; hrows$explain <- "helper of the omnibus test"
+          orow <- data.frame(name = om_name, expr = paste(hid, collapse = " | "), type = "F",
+                             explain = "Omnibus test over all groups", stringsAsFactors = FALSE)[, names(cdf), drop = FALSE]
+          cdf <- rbind(orow, hrows, cdf)
         }
       }
       d <- de_design()
@@ -456,6 +461,13 @@
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
                       avg_len = if (eng == "deseq2" && isTRUE(input$de_len_offset) && !is.null(cnt)) len_for(cnt) else NULL,
                       progress = function(m) setProgress(detail = m)))
+      if (length(hid)) {                                    # drop the helper contrasts of the omnibus test from every result
+        res$single_names <- setdiff(res$single_names, hid)
+        res$tops[intersect(hid, names(res$tops))] <- NULL
+        for (k in c("rank_stats", "native")) if (!is.null(res[[k]])) res[[k]][intersect(hid, names(res[[k]]))] <- NULL
+        res$dt <- res$dt[, !colnames(res$dt) %in% hid, drop = FALSE]
+        if (!is.null(res$n_untested)) res$n_untested <- res$n_untested[!names(res$n_untested) %in% hid]
+      }
       if (!is.null(om_name)) res$omni_name <- om_name       # shown once, on top of the contrast summary
       if (!is.null(om_name) && isTRUE(input$de_omnibus_gate) && om_name %in% colnames(res$dt)) {   # post-hoc calls only where the omnibus test is significant
         dtm <- res$dt; ns <- dt_matrix(dtm)[, om_name] == 0
@@ -469,7 +481,7 @@
       res$gene_info <- tryCatch(gene_info(), error = function(e) NULL)    # gene_id / symbol of every row
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)
-      res$contrast_df <- cdf                                   # contrasts of this run (for the gene-plot significance)
+      res$contrast_df <- cdf_user                                   # contrasts of this run (for the gene-plot significance)
       de_res(res)
       updateTabsetPanel(session, "de_tabs", selected = "Results")
       showNotification("Differential analysis finished.", type = "message")

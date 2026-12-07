@@ -69,8 +69,9 @@ qc_salmon_mapping <- function(qc, groups = NULL, colors = NULL) {
              ggplot2::labs(x = NULL, y = "Salmon mapping rate (%)") + .qc_theme(), colors)
 }
 
-qc_salmon_fld <- function(qc, groups = NULL, colors = NULL) {
+qc_salmon_fld <- function(qc, groups = NULL, colors = NULL, keep = NULL) {
   fld <- attr(qc, "fld")
+  if (!is.null(keep)) fld <- fld[names(fld) %in% keep]
   if (!length(fld)) return(NULL)
   long <- do.call(rbind, lapply(names(fld), function(s)
     data.frame(Sample = s, len = seq_along(fld[[s]]) - 1, p = fld[[s]], stringsAsFactors = FALSE)))

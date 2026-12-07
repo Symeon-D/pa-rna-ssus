@@ -64,7 +64,7 @@ pca_outliers_plot <- function(res, alpha = 0.025, groups = NULL, colors = NULL) 
     ggplot2::labs(x = NULL, y = sprintf("Robust Mahalanobis distance (%d PCs, top %d genes)", res$k, res$top_n),
                   subtitle = sprintf("Dashed line: chi-square cutoff at p = %g | %s", 1 - alpha, res$method)) +
     ggplot2::theme_bw() + ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 60, hjust = 1))
-  if (!is.null(colors)) p <- p + ggplot2::scale_colour_manual(values = colors, name = "Group")
+  if (!is.null(colors) && all(unique(as.character(d$Group)) %in% names(colors))) p <- p + ggplot2::scale_colour_manual(values = colors, name = "Group")
   p
 }
 
@@ -80,6 +80,6 @@ pca_outliers_scores_plot <- function(res, alpha = 0.025, groups = NULL, colors =
     ggplot2::scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 17), guide = "none") +
     ggplot2::labs(x = sprintf("PC1 (%.0f%%)", res$var_expl[1]), y = sprintf("PC2 (%.0f%%)", res$var_expl[2])) +
     ggplot2::theme_bw()
-  if (!is.null(colors)) p <- p + ggplot2::scale_colour_manual(values = colors, name = "Group")
+  if (!is.null(colors) && all(unique(as.character(d$Group)) %in% names(colors))) p <- p + ggplot2::scale_colour_manual(values = colors, name = "Group")
   p
 }
