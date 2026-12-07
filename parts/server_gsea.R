@@ -59,14 +59,14 @@ output$gsea_bar <- renderUI({
   wellPanel(style = "padding:8px;",
     fluidRow(
       column(3, selectInput("gsea_method", "Method", setNames(ms, vapply(ms, gsea_method_label, "")))),
-      column(2, numericInput("gsea_f_padj", "padj <=", 0.05, min = 0, max = 1, step = 0.01)),
-      column(2, numericInput("gsea_f_pval", "pval <=", NA, min = 0, max = 1, step = 0.01)),
+      column(2, numericInput("gsea_f_padj", "q-value (padj) smaller than", 0.05, min = 0, max = 1, step = 0.01)),
+      column(2, numericInput("gsea_f_pval", "p-value smaller than", NA, min = 0, max = 1, step = 0.01)),
       column(3, selectInput("gsea_f_dir", "Direction", c("Both" = "both", "Activated (NES > 0)" = "up", "Suppressed (NES < 0)" = "down"))),
-      column(2, numericInput("gsea_f_nes", "|NES| >=", 0, min = 0, step = 0.1))),
+      column(2, numericInput("gsea_f_nes", "|NES| bigger than", 0, min = 0, step = 0.1))),
     fluidRow(
-      column(2, numericInput("gsea_f_smin", "Set size >=", NA, min = 1)),
-      column(2, numericInput("gsea_f_smax", "Set size <=", NA, min = 1)),
-      column(2, numericInput("gsea_f_le", "Leading edge >=", NA, min = 1)),
+      column(2, numericInput("gsea_f_smin", "Gene-set size bigger than", NA, min = 1)),
+      column(2, numericInput("gsea_f_smax", "Gene-set size smaller than", NA, min = 1)),
+      column(2, numericInput("gsea_f_le", "Intersecting genes bigger than", NA, min = 1)),
       column(3, textInput("gsea_f_kw", "Name contains (text / regex)", "")),
       column(3, numericInput("gsea_f_top", "Top N per table (blank = all)", NA, min = 1))),
     fluidRow(
@@ -86,6 +86,7 @@ gsea_fargs <- debounce(reactive(list(
   method = input$gsea_method)), 700)
 
 # the tables the plots use: chosen method -> filtered (-> simplified) -> top N; same shape as one method of gsea_all()
+# attribute "counts": data.frame(ontology, contrast, filtered, final) = terms after the filters and after the redundancy removal / top N
 gsea_res <- reactive({
   all <- gsea_all(); req(all); a <- gsea_fargs()
   m <- if (!is.null(a$method) && a$method %in% names(all)) a$method else names(all)[1]
@@ -94,16 +95,24 @@ gsea_res <- reactive({
     miss <- c("rrvgo", info$orgdb)[!vapply(c("rrvgo", info$orgdb), requireNamespace, logical(1), quietly = TRUE)]
     if (length(miss)) { showNotification(paste("Simplification needs the package(s):", paste(miss, collapse = ", ")), type = "error", id = "gsea_simp_miss"); a$simp <- FALSE }
   }
-  onts <- names(all[[m]])
-  lapply(setNames(onts, onts), function(o) lapply(all[[m]][[o]], function(d) {
-    d <- gsea_filter(d, a$padj, a$pval, a$dir, a$nes, a$smin, a$smax, a$le, a$kw)
-    if (a$simp && nrow(d) > 1) {
-      d <- tryCatch(gsea_simplify(d, a$engine, a$cut, ont = o, orgdb = info$orgdb),
-                    error = function(e) { showNotification(paste("Simplification failed:", conditionMessage(e)), type = "warning", id = "gsea_simp_err"); d })
-      if ("kept" %in% names(d)) d <- d[d$kept, , drop = FALSE]
-    }
-    gsea_filter(d, top_n = a$top)
-  }))
+  onts <- names(all[[m]]); cnt <- list()
+  out <- lapply(setNames(onts, onts), function(o) {
+    cns <- names(all[[m]][[o]])
+    setNames(lapply(cns, function(cn) {
+      d <- gsea_filter(all[[m]][[o]][[cn]], a$padj, a$pval, a$dir, a$nes, a$smin, a$smax, a$le, a$kw)
+      n1 <- nrow(d)
+      if (a$simp && nrow(d) > 1) {
+        d <- tryCatch(gsea_simplify(d, a$engine, a$cut, ont = o, orgdb = info$orgdb),
+                      error = function(e) { showNotification(paste("Simplification failed:", conditionMessage(e)), type = "warning", id = "gsea_simp_err"); d })
+        if ("kept" %in% names(d)) d <- d[d$kept, , drop = FALSE]
+      }
+      d <- gsea_filter(d, top_n = a$top)
+      cnt[[length(cnt) + 1]] <<- data.frame(ontology = o, contrast = cn, filtered = n1, final = nrow(d), stringsAsFactors = FALSE)
+      d
+    }), cns)
+  })
+  attr(out, "counts") <- do.call(rbind, cnt); attr(out, "simplified") <- a$simp; attr(out, "method") <- m
+  out
 })
 
 gsea_res_url <- function(rel) {
@@ -117,20 +126,29 @@ output$gsea_files_ui <- renderUI({
   d <- gsea_dir()
   files <- list.files(d, pattern = "\\.csv$", recursive = TRUE)
   validate(need(length(files) > 0, "No result files were written."))
+  res_now <- gsea_res(); cnts <- attr(res_now, "counts")
   trs <- lapply(files, function(f) {
     df <- safe_csv(file.path(d, f))
     total <- if (is.null(df)) 0L else nrow(df)
     n <- if (is.null(df) || !"padj" %in% colnames(df)) 0L else sum(df$padj < 0.05, na.rm = TRUE)
     parts <- strsplit(f, "/", fixed = TRUE)[[1]]
-    tags$tr(tags$td(sub("_(fgsea|clusterProfiler)\\.csv$", "", basename(f))), tags$td(gsea_method_label(parts[1])),
+    cn <- sub("_(fgsea|clusterProfiler)\\.csv$", "", basename(f)); ont <- sub("^GO_", "", parts[2])
+    k <- if (!is.null(cnts) && identical(parts[1], attr(res_now, "method"))) cnts[cnts$ontology == ont & cnts$contrast == cn, , drop = FALSE] else NULL
+    tags$tr(tags$td(cn), tags$td(gsea_method_label(parts[1])),
             tags$td(sub("^GO_", "GO:", parts[2])), tags$td(basename(f)), tags$td(total), tags$td(n),
+            tags$td(if (!is.null(k) && nrow(k)) k$filtered else "-"),
+            if (isTRUE(attr(res_now, "simplified"))) tags$td(if (!is.null(k) && nrow(k)) k$final else "-"),
             tags$td(tags$a(icon("download"), href = gsea_res_url(f), download = basename(f),
                            class = "btn btn-xs btn-default", title = "Download this CSV")))
   })
-  tags$table(class = "table table-condensed table-hover",
-    tags$thead(tags$tr(tags$th("Gene set (contrast)"), tags$th("Method"), tags$th("Ontology"),
-                       tags$th("Files"), tags$th("Total terms"), tags$th("Terms (padj < 0.05)"), tags$th(""))),
-    tags$tbody(trs))
+  simp <- isTRUE(attr(res_now, "simplified"))
+  tagList(
+    helpText("Files: every term the run kept. 'After the filters' and 'After redundancy removal' count the terms the plots of the chosen method use (filters of the bar above)."),
+    tags$table(class = "table table-condensed table-hover",
+      tags$thead(tags$tr(tags$th("Gene set (contrast)"), tags$th("Method"), tags$th("Ontology"),
+                         tags$th("Files"), tags$th("Total terms"), tags$th("Terms (padj < 0.05)"), tags$th("After the filters"),
+                         if (simp) tags$th("After redundancy removal"), tags$th(""))),
+      tags$tbody(trs)))
 })
 
 output$dl_gsea_csvs <- downloadHandler("GSEA_all_CSVs.zip", function(file) {
@@ -160,33 +178,39 @@ gsea_plot_h <- function(pathways, extra = 170) {
   min(9000, max(380, (19 * max(lines_of(pathways)) + 10) * length(pathways) + extra))
 }
 
-# ---- NES bar plot: top pathways of one contrast, up / down / both, any metric on the axis ----
-GSEA_FILL <- c("-log10(padj)" = "padj", "NES" = "NES", "Gene-set size" = "size", "Leading-edge size" = "le")
+# ---- enrichment plot: top pathways of one contrast as bars or dots, up / down / both, any metric on the axis ----
+GSEA_FILL <- c("NES" = "NES", "-log10(q-value = adjusted p)" = "padj", "Count of intersecting genes" = "le", "Gene-set size" = "size")
 output$gsea_nes_ctl <- renderUI(tagList(
   gsea_pick_ui("gn"),
   fluidRow(
     column(3, numericInput("gn_top", "Pathways per direction", 10, min = 1)),
     column(3, radioButtons("gn_dir", "Show", c("Both" = "both", "Only up (NES > 0)" = "up", "Only down (NES < 0)" = "down"), inline = FALSE)),
-    column(3, selectInput("gn_x", "Axis (bar length)", GSEA_METRICS)),
+    column(3, selectInput("gn_x", "x axis", GSEA_METRICS), radioButtons("gn_style", "Style", c("Bars" = "bar", "Dots" = "dot"), inline = TRUE)),
     column(3, selectInput("gn_fill", "Colour", GSEA_FILL)))))
 gsea_nes_obj <- reactive({
   d <- gsea_get("gn"); k <- input$gn_top %||% 10
   d <- gsea_nes_data(d, input$gn_dir %||% "both", k)
   validate(need(nrow(d) > 0, "No pathways in this direction at the current filters."))
-  xk <- input$gn_x %||% "NES"; fk <- input$gn_fill %||% "padj"
+  xk <- input$gn_x %||% "le"; fk <- input$gn_fill %||% "NES"; dots <- identical(input$gn_style, "dot")
   d$xval <- gsea_metric(d, xk)
   d$fillv <- switch(fk, padj = -log10(pmax(d$padj, 1e-300)), NES = d$NES, size = d$size, le = d$le_size)
   d$pathway <- factor(d$pathway, levels = d$pathway[order(d$xval)])
-  sc <- if (identical(fk, "NES")) scale_fill_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0, name = "NES")
-        else scale_fill_gradient(low = "grey80", high = "red", name = names(GSEA_FILL)[match(fk, GSEA_FILL)])
-  ggplot(d, aes(xval, pathway, fill = fillv)) + geom_col() + sc +
-    scale_y_discrete(labels = function(x) stringr::str_wrap(x, 50)) +
+  flab <- names(GSEA_FILL)[match(fk, GSEA_FILL)]
+  sc <- function(kind) {
+    f <- if (kind == "fill") ggplot2::scale_fill_gradient2 else ggplot2::scale_colour_gradient2
+    g <- if (kind == "fill") ggplot2::scale_fill_gradient else ggplot2::scale_colour_gradient
+    if (identical(fk, "NES")) f(low = "blue", mid = "white", high = "red", midpoint = 0, name = flab) else g(low = "grey80", high = "red", name = flab)
+  }
+  p <- if (dots) ggplot(d, aes(xval, pathway, colour = fillv)) + geom_segment(aes(x = 0, xend = xval, yend = pathway), colour = "grey70") +
+                   geom_point(size = 4) + sc("colour")
+       else ggplot(d, aes(xval, pathway, fill = fillv)) + geom_col() + sc("fill")
+  p + scale_y_discrete(labels = function(x) stringr::str_wrap(x, 50)) +
     geom_vline(xintercept = 0) + labs(x = gsea_metric_label(xk), y = NULL, title = paste("GSEA:", input$gn_cn)) + theme_bw(base_size = 13)
 })
 gsea_nes_h <- function() { d <- tryCatch(gsea_nes_obj()$data, error = function(e) NULL); if (is.null(d)) 400 else gsea_plot_h(d$pathway) }
 output$gsea_nes_plot <- renderPlot(gsea_nes_obj(), res = 100, height = function() gsea_nes_h())
 output$dl_gsea_nes <- downloadHandler(
-  filename = function() paste0("GSEA_NES_", gsub("[^A-Za-z0-9]+", "_", input$gn_cn %||% "contrast"), "_GO_", input$gn_ont %||% "", ".png"),
+  filename = function() paste0("GSEA_enrichment_", gsub("[^A-Za-z0-9]+", "_", input$gn_cn %||% "contrast"), "_GO_", input$gn_ont %||% "", ".png"),
   content = function(file) ggplot2::ggsave(file, gsea_nes_obj(), width = 9, height = gsea_nes_h() / 100, dpi = 300, limitsize = FALSE))
 
 # ---- grouped dot plot: x = contrast / ontology / direction / numerator / denominator, optional facets ----
@@ -241,29 +265,32 @@ output$dl_gsea_cmp <- downloadHandler(
   filename = function() "GSEA_dot_plot.png",
   content = function(file) ggplot2::ggsave(file, gsea_cmp_obj(), width = 11, height = gsea_cmp_h() / 100, dpi = 300, limitsize = FALSE))
 
-# ---- Manhattan plot: pathways along the x axis (block per ontology), significance on y ----
+# ---- Manhattan plot: pathways along the x axis (block per ontology), significance on y, dot size = a second measure ----
+GSEA_SIZE <- c("Count of intersecting genes" = "le", "Gene-set size" = "size", "|NES|" = "NES", "-log10(q-value)" = "lpadj")
 output$gsea_man_ctl <- renderUI({
   r <- gsea_res(); validate(need(!is.null(r), "No GSEA results yet."))
   cn <- unique(unlist(lapply(r, names)))
-  fluidRow(column(4, selectInput("gm_cn", "Contrast", cn)),
+  fluidRow(column(3, selectInput("gm_cn", "Contrast", cn)),
            column(3, checkboxGroupInput("gm_ont", "Ontologies", setNames(names(r), paste0("GO:", names(r))), selected = names(r), inline = TRUE)),
-           column(2, selectInput("gm_y", "y axis", c("-log10(padj)" = "padj", "-log10(pval)" = "pval"))),
-           column(3, numericInput("gm_lab", "Label the top N", 10, min = 0)))
+           column(2, selectInput("gm_y", "y axis", c("-log10(q-value = padj)" = "padj", "-log10(p-value)" = "pval"))),
+           column(2, selectInput("gm_size", "Dot size", GSEA_SIZE)),
+           column(2, numericInput("gm_lab", "Label the top N", 10, min = 0)))
 })
 gsea_man_obj <- reactive({
   r <- gsea_res(); req(r, input$gm_cn, input$gm_ont)
   yk <- input$gm_y %||% "padj"; d <- gsea_manhattan_data(r, input$gm_cn, input$gm_ont, yk)
   validate(need(!is.null(d) && nrow(d) > 0, "No pathways at the current filters."))
-  d$dir <- ifelse(d$NES > 0, "Activated", "Suppressed")
+  sk <- input$gm_size %||% "le"
+  d$sizev <- switch(sk, le = d$le_size, size = d$size, NES = abs(d$NES), lpadj = -log10(pmax(d$padj, 1e-300)))
   ctr <- tapply(d$x, d$ontology, mean)
   lab <- utils::head(d[order(-d$y), , drop = FALSE], input$gm_lab %||% 10)
-  ggplot(d, aes(x, y, colour = ontology, shape = dir)) + geom_point(size = 2, alpha = 0.8) +
+  ggplot(d, aes(x, y, colour = ontology, size = sizev)) + geom_point(alpha = 0.8) +
     geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey40") +
     (if (nrow(lab)) ggrepel::geom_text_repel(data = lab, aes(label = stringr::str_wrap(pathway, 35)), size = 3, show.legend = FALSE,
                                              max.overlaps = Inf, box.padding = 0.4))  +
     scale_x_continuous(breaks = ctr, labels = names(ctr)) +
-    scale_shape_manual(values = c(Activated = 17, Suppressed = 16), name = NULL) +
-    labs(x = NULL, y = paste0("-log10(", yk, ")"), colour = NULL, title = paste("GSEA:", input$gm_cn)) + theme_bw(base_size = 13) +
+    scale_size_continuous(name = names(GSEA_SIZE)[match(sk, GSEA_SIZE)]) +
+    labs(x = NULL, y = paste0("-log10(", if (yk == "padj") "q-value" else "p-value", ")"), colour = NULL, title = paste("GSEA:", input$gm_cn)) + theme_bw(base_size = 13) +
     theme(panel.grid.minor = element_blank())
 })
 output$gsea_man_plot <- renderPlot(gsea_man_obj(), res = 100)
@@ -271,8 +298,74 @@ output$dl_gsea_man <- downloadHandler(
   filename = function() paste0("GSEA_Manhattan_", gsub("[^A-Za-z0-9]+", "_", input$gm_cn %||% "contrast"), ".png"),
   content = function(file) ggplot2::ggsave(file, gsea_man_obj(), width = 11, height = 6, dpi = 300))
 
-# ---- running score: enrichment curve, hits and ranked statistic of up to 5 pathways (GO sets are read from the OrgDb) ----
-output$gsea_rs_ctl <- renderUI(tagList(gsea_pick_ui("gr"), uiOutput("gr_paths_ui")))
+# ---- two-group comparison (as enrichplot::dotplot2): the best terms of two contrasts, mirrored around a centre line ----
+GSEA_X2 <- c("Count of intersecting genes" = "le", "|NES|" = "NES", "-log10(q-value)" = "lpadj", "-log10(p-value)" = "lpval", "Gene-set size" = "size")
+output$gsea_d2_ctl <- renderUI({
+  r <- gsea_res(); validate(need(!is.null(r), "No GSEA results yet."))
+  cn <- unique(unlist(lapply(r, names)))
+  validate(need(length(cn) >= 2, "The comparison needs at least two contrasts."))
+  fluidRow(column(2, selectInput("d2_ont", "Ontology", setNames(names(r), paste0("GO:", names(r))))),
+           column(3, selectInput("d2_a", "Left side", cn, selected = cn[1])),
+           column(3, selectInput("d2_b", "Right side", cn, selected = cn[2])),
+           column(2, numericInput("d2_top", "Top pathways per side", 5, min = 1)),
+           column(2, selectInput("d2_x", "x axis", GSEA_X2)))
+})
+gsea_d2_obj <- reactive({
+  r <- gsea_res(); req(r, input$d2_ont, input$d2_a, input$d2_b)
+  validate(need(input$d2_a != input$d2_b, "Choose two different contrasts."))
+  xk <- input$d2_x %||% "le"
+  d <- gsea_dot2_data(r, input$d2_ont, input$d2_a, input$d2_b, input$d2_top %||% 5, xk)
+  validate(need(!is.null(d) && nrow(d) > 0, "No pathways at the current filters."))
+  d$q <- -log10(pmax(d$padj, 1e-300))
+  ggplot(d, aes(x, pathway, colour = q, size = le_size)) + geom_vline(xintercept = 0, linetype = 2) + geom_point() +
+    scale_colour_gradient(low = "grey80", high = "red", name = "-log10(q-value)") +
+    scale_size_continuous(name = "Intersecting genes") +
+    scale_x_continuous(labels = function(v) abs(v), expand = expansion(mult = 0.1)) +
+    scale_y_discrete(labels = function(x) stringr::str_wrap(x, 45)) +
+    annotate("text", x = -Inf, y = Inf, label = stringr::str_wrap(input$d2_a, 28), hjust = -0.05, vjust = 1.5, fontface = "bold") +
+    annotate("text", x = Inf, y = Inf, label = stringr::str_wrap(input$d2_b, 28), hjust = 1.05, vjust = 1.5, fontface = "bold") +
+    labs(x = names(GSEA_X2)[match(xk, GSEA_X2)], y = NULL, title = paste(input$d2_a, "versus", input$d2_b),
+         subtitle = "Terms selected separately within each contrast") + theme_bw(base_size = 13)
+})
+gsea_d2_h <- function() { d <- tryCatch(gsea_d2_obj()$data, error = function(e) NULL); if (is.null(d)) 400 else gsea_plot_h(levels(d$pathway), 190) }
+output$gsea_d2_plot <- renderPlot(gsea_d2_obj(), res = 100, height = function() gsea_d2_h())
+output$dl_gsea_d2 <- downloadHandler(
+  filename = function() "GSEA_two_group_comparison.png",
+  content = function(file) ggplot2::ggsave(file, gsea_d2_obj(), width = 11, height = gsea_d2_h() / 100, dpi = 300, limitsize = FALSE))
+
+# ---- ridgeline plot: distribution of the ranking statistic of the leading-edge genes of each pathway ----
+output$gsea_rg_ctl <- renderUI(tagList(
+  gsea_pick_ui("gg"),
+  fluidRow(column(3, numericInput("gg_top", "Number of pathways", 10, min = 1)),
+           column(3, selectInput("gg_stat", "Shape", c("Density ridges" = "density_ridges", "Binned profile" = "binline"))),
+           column(3, selectInput("gg_by", "Pathways ranked by", c("q-value (padj)" = "padj", "|NES|" = "NES"))))))
+gsea_rg_obj <- reactive({
+  validate(need(requireNamespace("ggridges", quietly = TRUE), "The ridgeline plot needs the package ggridges."))
+  d <- gsea_get("gg"); st <- gsea_stats()[[input$gg_cn]]; req(st)
+  d <- if (identical(input$gg_by, "NES")) d[order(-abs(d$NES)), , drop = FALSE] else d[order(d$padj, d$pval), , drop = FALSE]
+  d <- utils::head(d, input$gg_top %||% 10)
+  long <- do.call(rbind, lapply(seq_len(nrow(d)), function(i) {
+    g <- strsplit(d$leadingEdge[i], ";", fixed = TRUE)[[1]]; v <- st[intersect(g, names(st))]
+    if (!length(v)) NULL else data.frame(pathway = d$pathway[i], stat = unname(v), padj = d$padj[i], stringsAsFactors = FALSE) }))
+  validate(need(!is.null(long) && nrow(long) > 0, "No leading-edge genes found in the ranking."))
+  long$pathway <- factor(long$pathway, levels = rev(d$pathway))
+  g <- if (identical(input$gg_stat, "binline")) ggridges::geom_density_ridges(stat = "binline", bins = 30, scale = 0.95, alpha = 0.8)
+       else ggridges::geom_density_ridges(scale = 0.95, alpha = 0.8)
+  ggplot(long, aes(stat, pathway, fill = padj)) + g +
+    scale_fill_gradient(low = "red", high = "blue", name = "q-value (padj)") +
+    scale_y_discrete(labels = function(x) stringr::str_wrap(x, 50)) +
+    labs(x = "Ranking statistic of the leading-edge genes", y = NULL, title = paste("GSEA:", input$gg_cn)) + theme_bw(base_size = 13)
+})
+gsea_rg_h <- function() { d <- tryCatch(gsea_rg_obj()$data, error = function(e) NULL); if (is.null(d)) 400 else gsea_plot_h(levels(d$pathway)) }
+output$gsea_rg_plot <- renderPlot(gsea_rg_obj(), res = 100, height = function() gsea_rg_h())
+output$dl_gsea_rg <- downloadHandler(
+  filename = function() paste0("GSEA_ridgeline_", gsub("[^A-Za-z0-9]+", "_", input$gg_cn %||% "contrast"), ".png"),
+  content = function(file) ggplot2::ggsave(file, gsea_rg_obj(), width = 9, height = gsea_rg_h() / 100, dpi = 300, limitsize = FALSE))
+
+# ---- running score: enrichment curve, hits and ranked statistic of up to 5 pathways (GO sets are read from the OrgDb), genes can be labelled ----
+output$gsea_rs_ctl <- renderUI(tagList(gsea_pick_ui("gr"), uiOutput("gr_paths_ui"),
+  fluidRow(column(3, numericInput("gr_nlab", "Label the top N genes of each pathway", 0, min = 0)),
+           column(5, textInput("gr_genes", "Label these genes (symbols or ids, comma separated)", "")))))
 output$gr_paths_ui <- renderUI({
   d <- gsea_get("gr"); d <- d[order(d$padj, d$pval), , drop = FALSE]
   selectizeInput("gr_paths", "Pathways (up to 5)", d$pathway, selected = utils::head(d$pathway, 3), multiple = TRUE,
@@ -287,22 +380,42 @@ gsea_rs_obj <- reactive({
   st <- sort(st, decreasing = TRUE)
   pn <- c("Running enrichment score", "Gene-set hits", "Ranked statistic")
   cv <- do.call(rbind, lapply(seq_len(nrow(d)), function(i) {
-    s <- gsea_running_score(st, sets[[d$go_id[i]]])
-    s$label <- sprintf("%s (NES %.2f, padj %.2g)", stringr::str_trunc(d$pathway[i], 60), d$NES[i], d$padj[i]); s$i <- i; s }))
+    s <- gsea_running_score(st, sets[[d$go_id[i]]]); s$gene <- names(st)
+    s$label <- sprintf("%s (NES %.2f, q %.2g)", stringr::str_trunc(d$pathway[i], 70), d$NES[i], d$padj[i]); s$i <- i; s }))
   lv <- unique(cv$label); cv$label <- factor(cv$label, levels = lv)
   tk <- cv[cv$hit, ]; tk$ymin <- tk$i - 1; tk$ymax <- tk$i
   cv$panel <- factor(pn[1], levels = pn); tk$panel <- factor(pn[2], levels = pn)
   mt <- data.frame(rank = seq_along(st), stat = unname(st), panel = factor(pn[3], levels = pn))
-  ggplot() +
+  # labelled genes: the top N hits (by |statistic|) of every pathway and / or the genes typed in
+  want <- trimws(strsplit(input$gr_genes %||% "", "[,;[:space:]]+")[[1]]); want <- want[nzchar(want)]
+  nlab <- input$gr_nlab %||% 0
+  lab <- NULL
+  if (nlab > 0 || length(want)) {
+    sym <- function(ids) {
+      from <- switch(info$idt, ENSEMBL = "ENSEMBL", ENTREZID = "ENTREZ", NULL)
+      if (is.null(from)) return(ids)
+      tryCatch(id_to_symbol(ids, orgdb_to_key(info$orgdb), from), error = function(e) ids)
+    }
+    tk$symbol <- sym(tk$gene)
+    top <- if (nlab > 0) do.call(rbind, lapply(split(tk, tk$i), function(x) utils::head(x[order(-abs(x$stat)), , drop = FALSE], nlab))) else NULL
+    pick <- if (length(want)) tk[tolower(tk$symbol) %in% tolower(want) | tolower(tk$gene) %in% tolower(want), , drop = FALSE] else NULL
+    lab <- unique(rbind(top, pick))
+  }
+  p <- ggplot() +
     geom_hline(data = data.frame(panel = factor(pn[1], levels = pn)), aes(yintercept = 0), colour = "grey70") +
     geom_line(data = cv, aes(rank, ES, colour = label), linewidth = 0.8) +
     geom_segment(data = tk, aes(rank, ymin, xend = rank, yend = ymax, colour = label), show.legend = FALSE) +
-    geom_area(data = mt, aes(rank, stat), fill = "grey60") +
-    facet_grid(panel ~ ., scales = "free_y") +
-    labs(x = "Rank in the ordered gene list", y = NULL, colour = NULL, title = paste("GSEA:", input$gr_cn)) +
-    theme_bw(base_size = 13) + theme(legend.position = "bottom", legend.direction = "vertical")
+    geom_area(data = mt, aes(rank, stat), fill = "grey60")
+  if (!is.null(lab) && nrow(lab))
+    p <- p + ggrepel::geom_text_repel(data = lab, aes(rank, ymax, label = symbol, colour = label), size = 3, show.legend = FALSE,
+                                      nudge_y = 0.4, direction = "x", min.segment.length = 0, max.overlaps = Inf, segment.size = 0.3)
+  p + facet_wrap(~panel, ncol = 1, scales = "free_y") +                        # the panel titles sit on top: they always fit
+    scale_colour_discrete(labels = function(x) stringr::str_wrap(x, 60)) +
+    labs(x = "Rank in the ordered gene list", y = NULL, colour = NULL, title = stringr::str_wrap(paste("GSEA:", input$gr_cn), 70)) +
+    theme_bw(base_size = 13) + theme(legend.position = "bottom", legend.direction = "vertical", strip.text = element_text(hjust = 0, face = "bold"),
+                                     plot.title = element_text(size = 13))
 })
-output$gsea_rs_plot <- renderPlot(gsea_rs_obj(), res = 100)
+output$gsea_rs_plot <- renderPlot(gsea_rs_obj(), res = 100, height = function() 640 + 20 * length(input$gr_paths))
 output$dl_gsea_rs <- downloadHandler(
   filename = function() paste0("GSEA_running_score_", gsub("[^A-Za-z0-9]+", "_", input$gr_cn %||% "contrast"), ".png"),
-  content = function(file) ggplot2::ggsave(file, gsea_rs_obj(), width = 9, height = 7, dpi = 300))
+  content = function(file) ggplot2::ggsave(file, gsea_rs_obj(), width = 9, height = 8, dpi = 300))

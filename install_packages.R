@@ -1,6 +1,6 @@
 # Run once before launching / deploying the app
 install.packages(c("shiny", "ggplot2", "colourpicker", "shinyWidgets", "matrixStats", "RColorBrewer",
-                   "readxl", "dplyr", "tidyr", "scales", "ggrepel", "zip", "callr", "base64enc", "DT", "data.table", "pdftools", "cowplot", "reshape2",
+                   "readxl", "dplyr", "tidyr", "scales", "ggrepel", "ggridges", "zip", "callr", "base64enc", "DT", "data.table", "pdftools", "cowplot", "reshape2",
                    "stringr", "httr", "openxlsx", "gprofiler2", "ggVennDiagram", "ggvenn", "BiocManager",
                    "rrcov", "rrcovNA", "MASS",
                    "jsonlite", "testthat"))

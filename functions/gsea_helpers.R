@@ -207,12 +207,12 @@ gsea_running_score <- function(stats, set, exponent = 1) {
 }
 
 # metric of a table row for axes / colours of the plots (the signed ones carry the direction of the NES)
-GSEA_METRICS <- c("NES" = "NES", "Signed -log10(padj)" = "lpadj", "Signed -log10(pval)" = "lpval",
-                  "Enrichment score (ES)" = "ES", "Signed leading-edge size" = "le", "Signed gene-set size" = "size")
+GSEA_METRICS <- c("Count of intersecting genes (leading edge)" = "le", "NES" = "NES", "Signed -log10(q-value = adjusted p)" = "lpadj",
+                  "Signed -log10(p-value)" = "lpval", "Enrichment score (ES)" = "ES", "Gene-set size" = "size")
 gsea_metric <- function(d, key) {
   sg <- sign(d$NES)
   switch(key, NES = d$NES, lpadj = sg * -log10(pmax(d$padj, 1e-300)), lpval = sg * -log10(pmax(d$pval, 1e-300)),
-         ES = d$ES, le = sg * gsea_le_size(d$leadingEdge), size = sg * d$size, d$NES)
+         ES = d$ES, le = gsea_le_size(d$leadingEdge), size = d$size, d$NES)
 }
 gsea_metric_label <- function(key) names(GSEA_METRICS)[match(key, GSEA_METRICS)]
 
@@ -258,9 +258,33 @@ gsea_manhattan_data <- function(res, cn, onts = names(res), y = "padj") {
   rows <- lapply(intersect(onts, names(res)), function(o) {
     d <- res[[o]][[cn]]; if (is.null(d) || !nrow(d)) return(NULL)
     d <- as.data.frame(d); d <- d[order(d$pathway), , drop = FALSE]; d$ontology <- rep(paste0("GO:", o), nrow(d))
-    d[, c("pathway", "pval", "padj", "NES", "size", "ontology")]
+    d$le_size <- gsea_le_size(d$leadingEdge)
+    d[, c("pathway", "pval", "padj", "NES", "size", "le_size", "ontology")]
   })
   d <- do.call(rbind, rows); if (is.null(d)) return(NULL)
   d$ontology <- factor(d$ontology, levels = unique(d$ontology))
   d$x <- seq_len(nrow(d)); d$y <- -log10(pmax(d[[y]], 1e-300)); d
+}
+
+# data of the two-group comparison (mirrored dot plot, as enrichplot::dotplot2): the top_n terms of each of the two
+# contrasts a and b (by padj, taken separately), drawn left (a) and right (b) of a centre line.
+# xkey: "le" count of intersecting genes, "NES" (absolute), "lpadj", "lpval", "size"
+gsea_dot2_data <- function(res, ont, a, b, top_n = 5, xkey = "le") {
+  get <- function(cn) { d <- res[[ont]][[cn]]; if (is.null(d)) NULL else as.data.frame(d) }
+  da <- get(a); db <- get(b)
+  if (is.null(da) || is.null(db)) return(NULL)
+  pick <- function(d) if (!nrow(d)) character() else d$pathway[order(d$padj, d$pval)][seq_len(min(nrow(d), top_n))]
+  terms <- unique(c(pick(da), pick(db)))
+  if (!length(terms)) return(NULL)
+  side <- function(d, nm, sgn) {
+    d <- d[d$pathway %in% terms, , drop = FALSE]; if (!nrow(d)) return(NULL)
+    v <- abs(gsea_metric(d, xkey))
+    data.frame(pathway = d$pathway, group = nm, x = sgn * v, value = v, padj = d$padj, NES = d$NES, size = d$size,
+               le_size = gsea_le_size(d$leadingEdge), selected = d$pathway %in% pick(d), stringsAsFactors = FALSE)
+  }
+  out <- rbind(side(da, a, -1), side(db, b, 1))
+  if (is.null(out)) return(NULL)
+  ord <- tapply(out$x, out$pathway, sum, na.rm = TRUE)
+  out$pathway <- factor(out$pathway, levels = names(sort(ord)))
+  out$group <- factor(out$group, levels = c(a, b)); out
 }

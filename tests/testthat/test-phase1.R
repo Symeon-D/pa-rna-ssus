@@ -369,3 +369,13 @@ test_that("contrast names split into two groups and the grouped dot plot data is
   expect_equal(nrow(gsea_dot_select(l, "contrast", "none", 1)), 2)   # p1 is the best term of both contrasts
   m <- gsea_manhattan_data(res, "KO vs WT"); expect_equal(m$x, 1:2)
 })
+
+test_that("two-group comparison data is mirrored and counts are unsigned", {
+  mk <- function(p, nes, padj) { d <- data.frame(pathway = p, pval = padj, padj = padj, ES = nes / 2, NES = nes, size = 20, stringsAsFactors = FALSE)
+                                 d$leadingEdge <- lapply(seq_along(p), function(i) letters[1:(i + 2)]); d }
+  res <- list(BP = list(A = mk(c("p1", "p2"), c(2, -2), c(0.01, 0.02)), B = mk(c("p2", "p3"), c(1.5, 2), c(0.03, 0.01))))
+  d <- gsea_dot2_data(res, "BP", "A", "B", top_n = 1, xkey = "le")
+  expect_true(all(d$x[d$group == "A"] < 0)); expect_true(all(d$x[d$group == "B"] > 0))
+  expect_setequal(as.character(unique(d$pathway)), c("p1", "p3"))
+  expect_equal(gsea_metric(res$BP$A, "le"), c(3L, 4L))
+})

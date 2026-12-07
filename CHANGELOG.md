@@ -128,3 +128,10 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - Salmon QC: the QC table, mapping-rate and fragment-length plots use the sample names of the sample sheet (they were matched against the long folder names before, which gave an empty table, a lone 50 % line and NA groups).
 - Legends of the QC / PCA plots follow the group order of the Sample info tab (the group vector is a factor); manual colour scales are skipped when a group has no colour (no more "No shared levels" warning).
 - Omnibus test runs over all groups (helper contrasts, removed from the results again), so it also works with a single user contrast; it is skipped only with two groups.
+
+### Round 12
+- GSEA plots: the x axis (and colours / sizes where it applies) can be the count of intersecting genes (default), NES, -log10 q-value (adjusted p), -log10 p-value, ES or the gene-set size; the enrichment plot has a bars / dots style; the grouped dot plot is called "Comparison plot".
+- Result files: columns with the number of terms after the filters and after the redundancy removal.
+- Manhattan plot: dot size by a chosen measure (count of intersecting genes by default) instead of the direction symbol.
+- Filter labels say "smaller than" / "bigger than"; "Leading edge" is "Intersecting genes".
+- New: ridgeline plot of the leading-edge genes, two-group comparison (mirrored dot plot, as enrichplot::dotplot2), gene labels in the running-score plot; the panel titles of the running score sit on top and fit.
