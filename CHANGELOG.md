@@ -135,3 +135,4 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 - Manhattan plot: dot size by a chosen measure (count of intersecting genes by default) instead of the direction symbol.
 - Filter labels say "smaller than" / "bigger than"; "Leading edge" is "Intersecting genes".
 - New: ridgeline plot of the leading-edge genes, two-group comparison (mirrored dot plot, as enrichplot::dotplot2), gene labels in the running-score plot; the panel titles of the running score sit on top and fit.
+- Manhattan plot: optional shape for the direction (Activated / Suppressed).

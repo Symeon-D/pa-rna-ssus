@@ -274,7 +274,7 @@ output$gsea_man_ctl <- renderUI({
            column(3, checkboxGroupInput("gm_ont", "Ontologies", setNames(names(r), paste0("GO:", names(r))), selected = names(r), inline = TRUE)),
            column(2, selectInput("gm_y", "y axis", c("-log10(q-value = padj)" = "padj", "-log10(p-value)" = "pval"))),
            column(2, selectInput("gm_size", "Dot size", GSEA_SIZE)),
-           column(2, numericInput("gm_lab", "Label the top N", 10, min = 0)))
+           column(2, numericInput("gm_lab", "Label the top N", 10, min = 0), checkboxInput("gm_shape", "Shape = direction", FALSE)))
 })
 gsea_man_obj <- reactive({
   r <- gsea_res(); req(r, input$gm_cn, input$gm_ont)
@@ -284,7 +284,10 @@ gsea_man_obj <- reactive({
   d$sizev <- switch(sk, le = d$le_size, size = d$size, NES = abs(d$NES), lpadj = -log10(pmax(d$padj, 1e-300)))
   ctr <- tapply(d$x, d$ontology, mean)
   lab <- utils::head(d[order(-d$y), , drop = FALSE], input$gm_lab %||% 10)
-  ggplot(d, aes(x, y, colour = ontology, size = sizev)) + geom_point(alpha = 0.8) +
+  d$dir <- ifelse(d$NES > 0, "Activated", "Suppressed")
+  shp <- isTRUE(input$gm_shape)
+  ggplot(d, if (shp) aes(x, y, colour = ontology, size = sizev, shape = dir) else aes(x, y, colour = ontology, size = sizev)) + geom_point(alpha = 0.8) +
+    (if (shp) scale_shape_manual(values = c(Activated = 17, Suppressed = 16), name = NULL)) +
     geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey40") +
     (if (nrow(lab)) ggrepel::geom_text_repel(data = lab, aes(label = stringr::str_wrap(pathway, 35)), size = 3, show.legend = FALSE,
                                              max.overlaps = Inf, box.padding = 0.4))  +
