@@ -1,9 +1,9 @@
 #' Generate High-Resolution Log2 Intensity Boxplot
 #'
 #' @description
-#' Creates boxplot of Log2-transformed protein intensities.
+#' Creates boxplot of Log2-transformed gene intensities.
 #'
-#' @param data Numeric matrix. The protein intensity data.
+#' @param data Numeric matrix. The gene intensity data.
 #'   The function automatically performs Log2 transformation internally.
 #' @param sample_info Data frame. Must contain `Sample` and `Group` columns.
 #' @param group_colors Named vector. Colors assigned to each `Group`.

@@ -13,9 +13,9 @@ observeEvent(input$meta_file, demo_on(FALSE), ignoreInit = TRUE)
 observeEvent(input$input_mode, demo_on(FALSE), ignoreInit = TRUE)
 
 det_fmt <- reactiveVal("")
-id_label <- reactiveVal("Names")          # name of the gene / protein column in the user's file
+id_label <- reactiveVal("Names")          # name of the gene column in the user's file
 # tables / downloads show the real column name instead of a generic one
-as_names <- function(df) { if ("Protein" %in% names(df)) names(df)[names(df) == "Protein"] <- id_label(); df }
+as_names <- function(df) { if ("Gene" %in% names(df)) names(df)[names(df) == "Gene"] <- id_label(); df }
 
 # table with one row per gene (count table / pre-normalised table): read once, shared by the id-column selector and the readers
 count_df <- reactive({
@@ -546,14 +546,14 @@ output$qc_grid_ui <- renderUI({
     hr(), fluidRow(column(6, cell("Venn diagram", plotOutput("qc_venn", height = "330px"), "dl_qc_venn"))),
     uiOutput("venn_regions_ui")))
   tagList(
-    fluidRow(column(6, cell("Number of proteins per sample", imageOutput("qc_bar", height = "auto"), "dl_qc_bar")),
+    fluidRow(column(6, cell("Number of genes per sample", imageOutput("qc_bar", height = "auto"), "dl_qc_bar")),
              column(6, cell("Box plot", imageOutput("qc_box", height = "auto"), "dl_qc_box"))),
     fluidRow(column(6, cell("PCA", plotOutput("qc_pca", height = "330px"), "dl_qc_pca")),
              column(6, cell("Venn diagram", plotOutput("qc_venn", height = "330px"), "dl_qc_venn"))),
     uiOutput("venn_regions_ui"))
 })
 
-# ---- Proteins in the diagram (detected-proteins Venn only): every region with its proteins ----
+# ---- Genes in the diagram (detected-genes Venn only): every region with its genes ----
 venn_vr <- reactive({
   req(data_ready()); g <- input$venn_groups
   validate(need(length(g) >= 2, ""))
@@ -564,7 +564,7 @@ venn_vr <- reactive({
 output$venn_regions_ui <- renderUI({
   vr <- tryCatch(venn_vr(), error = function(e) NULL); req(vr)
   tagList(hr(), h5("Detected genes in the diagram"),
-    helpText("Every gene / protein is listed in exactly one region (the exact combination of groups it was detected in). ",
+    helpText("Every gene is listed in exactly one region (the exact combination of groups it was detected in). ",
              "Click a row to see its members, then copy them from the box."),
     fluidRow(column(6, DT::DTOutput("venn_reg_dt")),
              column(6, uiOutput("venn_reg_box"))),
@@ -584,7 +584,7 @@ output$venn_reg_box <- renderUI({
                         onclick = "this.select();", paste(p, collapse = "\n")))
 })
 output$dl_venn_xlsx <- downloadHandler(
-  filename = function() "Venn_detected_proteins.xlsx",
+  filename = function() "Venn_detected_genes.xlsx",
   content = function(file) venn_workbook(venn_vr(), file))
 
 # count-level QC plots (count inputs)
@@ -725,6 +725,27 @@ header_rename_js <- function(id) sprintf(
    });
    cont.on('keydown', 'thead th', function(e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });", id)
 
+# small up / down arrows beside every column name (not the eye column): they sort the table; clicking the name still renames
+sort_icons_js <- function() "
+  var hdr = table.table().header();
+  function addIcons() {
+    $(hdr).find('th').each(function(i) {
+      if (i === 0 || $(this).find('.sort-wrap').length) return;
+      $(this).append('<span class=\"sort-wrap\" contenteditable=\"false\"><i class=\"fa fa-caret-up sort-ico\" data-d=\"asc\" title=\"Sort ascending\"></i><i class=\"fa fa-caret-down sort-ico\" data-d=\"desc\" title=\"Sort descending\"></i></span>');
+    });
+    var o = table.order(); $(hdr).find('.sort-ico').removeClass('sort-on');
+    if (o.length) $(hdr).find('th').eq(o[0][0]).find('.sort-ico[data-d=\"' + o[0][1] + '\"]').addClass('sort-on');
+  }
+  addIcons(); table.on('draw.dt', addIcons);
+  hdr.addEventListener('click', function(e) {      // capture phase: the DataTables header-click sorting never sees the click
+    e.stopImmediatePropagation();
+    var ic = $(e.target).closest('.sort-ico'); if (!ic.length) return;
+    var col = ic.closest('th').index(), d = ic.data('d'), o = table.order();
+    if (o.length && o[0][0] === col && o[0][1] === d) table.order([table.columns().indexes().length - 1, 'asc']).draw(); else table.order([col, d]).draw();
+  }, true);
+  hdr.addEventListener('keypress', function(e) { e.stopImmediatePropagation(); }, true);
+  hdr.addEventListener('mousedown', function(e) { if ($(e.target).closest('.sort-ico').length) e.preventDefault(); }, true);"
+
 # first column = eye icon (click: hide / use the row), then the data. The icons are refreshed in the browser
 # (message "excl_icons"), so it also works while a search filter or another page is active.
 excl_icon_html <- function(hidden, what)
@@ -792,7 +813,7 @@ observeEvent(input$expr_dt_cell_edit, {
   info <- input$expr_dt_cell_edit; m <- expr_raw()
   for (k in seq_len(nrow(info))) {
     r <- info$row[k]; j <- info$col[k]; v <- trimws(as.character(info$value[k]))     # column 0 is the eye icon
-    if (j == 1) {                                             # gene / protein name
+    if (j == 1) {                                             # gene name
       if (!nzchar(v) || v %in% rownames(m)[-r]) showNotification("Names must be non-empty and unique.", type = "warning")
       else {
         old <- rownames(m)[r]; rownames(m)[r] <- v
@@ -828,16 +849,17 @@ meta_sample_names <- function(d) {
 meta_df <- function(d) {
   out <- data.frame(excl_icon_html(meta_sample_names(d) %in% isolate(excluded()), "sample"), d,
                     check.names = FALSE, stringsAsFactors = FALSE)
-  names(out)[1] <- " "; out
+  names(out)[1] <- " "; out$.orig <- seq_len(nrow(out)); out      # hidden last column: the original row order (the sort arrows go back to it)
 }
 output$meta_dt <- DT::renderDT({
   meta_hdr(); meta_base()
   d <- isolate(meta_raw()); req(d)
-  DT::datatable(meta_df(d), rownames = FALSE, selection = "none", escape = -1,
+  md <- meta_df(d)
+  DT::datatable(md, rownames = FALSE, selection = "none", escape = -1,
                 editable = list(target = "cell", disable = list(columns = 0)),
                 class = "compact stripe nowrap",
-                callback = DT::JS(paste(header_rename_js("meta_dt"), excl_click_js("meta_dt"), sep = "\n")),
-                options = list(scrollX = TRUE, scrollY = "45vh", pageLength = 50, ordering = FALSE, deferRender = TRUE,
+                callback = DT::JS(paste(header_rename_js("meta_dt"), excl_click_js("meta_dt"), sort_icons_js(), sep = "\n")),
+                options = list(scrollX = TRUE, scrollY = "45vh", pageLength = 50, ordering = TRUE, order = list(list(ncol(md) - 1, "asc")), columnDefs = list(list(visible = FALSE, targets = ncol(md) - 1)), deferRender = TRUE,   # sorting only through the arrows (sort_icons_js)
                                rowCallback = excl_row_cb))
 }, server = FALSE)
 proxy_meta <- DT::dataTableProxy("meta_dt")

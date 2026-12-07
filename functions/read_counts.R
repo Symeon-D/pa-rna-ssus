@@ -89,7 +89,7 @@ read_star_counts <- function(paths, names, strand = c("auto", "unstranded", "for
 # synthetic RNA-seq data set for the demo: 3 animals x genotype x condition, 2 batches, planted differential genes
 make_demo_counts <- function(seed = 1) {
   set.seed(seed)
-  f <- "data/demo_proteins.csv"
+  f <- "data/demo_counts.csv"
   ids <- if (file.exists(f)) unique(read.csv(f, stringsAsFactors = FALSE)$Gene) else paste0("Gene", 1:1000)
   n <- length(ids)
   meta <- expand.grid(Animal_n = 1:3, Condition = c("Con", "Stress"), Genotype = c("WT", "KO"), stringsAsFactors = FALSE)

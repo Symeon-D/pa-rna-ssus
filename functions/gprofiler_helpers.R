@@ -7,7 +7,7 @@
 #' This function is **compute-only** and returns a single results table (`GO_df`).
 #' Plotting is intentionally excluded and should be done with `gprofiler_wrapper()`.
 #'
-#' @param PART_results Optional list produced by `my_compute_PART_proteomics()`.
+#' @param PART_results Optional list produced by `compute_PART()`.
 #'   Must contain `part_data` (with a `gene_cluster` column and rownames as gene IDs)
 #'   and `cluster_map` (with `cluster` and `cluster_col` for color mapping).
 #'   If provided, enrichment is run per cluster.
@@ -144,7 +144,7 @@ run_gprofiler <- function(PART_results = NULL,
 
   if (!is.null(PART_results)) {
     if (!is.list(PART_results) || !"part_data" %in% names(PART_results)) {
-      stop("PART_results must be a list produced by my_compute_PART_proteomics() containing 'part_data'.")
+      stop("PART_results must be a list produced by compute_PART() containing 'part_data'.")
     }
 
     part_data <- PART_results$part_data

@@ -1,10 +1,10 @@
 # ==========================================================
-# Reusable protein selector (Shiny module)
+# Reusable gene selector (Shiny module)
 #  - type to search, or PASTE a list (spaces / commas / semicolons / new lines / a column copied from a
 #    limma table): matching names are selected automatically
-#  - the list holds the significant proteins ordered by |t|; "include non significant" adds the others
-#  - click a selected protein (it turns blue) and press Ctrl/Cmd+C to copy it; with nothing clicked,
-#    Ctrl/Cmd+C copies all selected proteins (one per line)
+#  - the list holds the significant genes ordered by |t|; "include non significant" adds the others
+#  - click a selected gene (it turns blue) and press Ctrl/Cmd+C to copy it; with nothing clicked,
+#    Ctrl/Cmd+C copies all selected genes (one per line)
 #  - "Clear all" empties the selection
 # Returns list(selected = reactive, set = function(values))
 # ==========================================================
@@ -23,7 +23,7 @@ function ppValues(self) {   // the highlighted (blue) items, or every selected i
 }
 if (!window._ppInit) {
   window._ppInit = true; window._ppActive = null;
-  // Ctrl/Cmd+C copies the highlighted proteins of the selector that was clicked last
+  // Ctrl/Cmd+C copies the highlighted genes of the selector that was clicked last
   document.addEventListener('keydown', function(e) {
     if (!((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C'))) return;
     var s = window._ppActive; if (!s) return;
@@ -38,7 +38,7 @@ if (!window._ppInit) {
   }, true);
 }"
 
-protein_picker_ui <- function(id, label = "Proteins") {
+gene_picker_ui <- function(id, label = "Genes") {
   ns <- shiny::NS(id); sel_id <- ns("sel")
   init <- sprintf("function() {
       var self = this, inputId = '%s', ctrl = self.$control[0], last = null;
@@ -50,7 +50,7 @@ protein_picker_ui <- function(id, label = "Proteins") {
           Shiny.setInputValue(inputId + '_paste', {text: t, t: Date.now()}, {priority: 'event'});
         }
       });
-      // Ctrl/Cmd+click toggles one protein, Shift+click selects a range; a plain click highlights just one
+      // Ctrl/Cmd+click toggles one gene, Shift+click selects a range; a plain click highlights just one
       ctrl.addEventListener('mousedown', function(e) {
         window._ppActive = self;
         var it = e.target.closest ? e.target.closest('.item') : null;
@@ -83,8 +83,8 @@ protein_picker_ui <- function(id, label = "Proteins") {
 }
 
 # sig / all: reactives returning character vectors, ALREADY ordered (largest |t| first);
-# `all` holds every protein (significant ones first)
-protein_picker_server <- function(id, sig, all) {
+# `all` holds every gene (significant ones first)
+gene_picker_server <- function(id, sig, all) {
   sig_fn <- sig; all_fn <- all                      # (the argument `all` would otherwise mask base::all)
   shiny::moduleServer(id, function(input, output, session) {
     note <- shiny::reactiveVal(""); pending <- shiny::reactiveVal(NULL)
@@ -102,7 +102,7 @@ protein_picker_server <- function(id, sig, all) {
     })
     shiny::observeEvent(input$ready, refresh(shiny::isolate(input$sel) %||% character(0)))
     shiny::observeEvent(input$clear, { note(""); refresh(character(0)) })
-    shiny::observeEvent(input$sel_copied, note(sprintf("copied %d protein(s)", input$sel_copied$n)))
+    shiny::observeEvent(input$sel_copied, note(sprintf("copied %d gene(s)", input$sel_copied$n)))
     shiny::observeEvent(input$sel_paste, {
       tryCatch({
         a <- all_fn(); txt <- input$sel_paste$text

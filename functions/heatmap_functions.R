@@ -1,6 +1,6 @@
 # ==========================================================
 # Heatmap functions (ComplexHeatmap) - extended version of
-# my_prepare_top_annotation_proteomics() / my_proteomics_heat_map()
+# prepare_top_annotation() / heat_map()
 # ==========================================================
 library(ComplexHeatmap)
 library(circlize)
@@ -15,7 +15,7 @@ fit_font <- function(labels, width_mm, height_mm = Inf, max_font = 20, min_font 
   max(min_font, min(max_font, by_w, by_h))
 }
 
-my_prepare_top_annotation_proteomics <- function(sample_info,
+prepare_top_annotation <- function(sample_info,
                                                  group_colors,
                                                  custom_order = NULL,
                                                  col_fontsize = NA,
@@ -163,9 +163,9 @@ my_prepare_top_annotation_proteomics <- function(sample_info,
 }
 
 # Builds everything but does NOT draw (so Shiny can draw on screen or to file)
-#  direction: "normal" (proteins = rows) | "sideways" (transposed: samples = rows) | "circular" (circlize)
+#  direction: "normal" (genes = rows) | "sideways" (transposed: samples = rows) | "circular" (circlize)
 #  shape:     "rect" (fills the window) | "square" (fixed square boxes) | "circle" (fixed size, dots)
-my_proteomics_heat_map_build <- function(input_object,
+heat_map_build <- function(input_object,
                                          sample_metadata,
                                          top_n = "all",
                                          merge = FALSE,
@@ -261,7 +261,7 @@ my_proteomics_heat_map_build <- function(input_object,
     th <- (avail - (nring + nsp) * (m1 + 0.0001)) / (nring + 0.5 * nsp)
     th <- min(0.18, max(0.002, th))
     sp <- 0.5 * th
-    # protein labels: auto font from the arc available per protein; the canvas is widened to hold them
+    # gene labels: auto font from the arc available per gene; the canvas is widened to hold them
     lab_chars <- max(nchar(rownames(main_matrix)), 1)
     ext <- if (show_genes) 1.2 else 1.04
     gene_font <- row_fontsize
@@ -313,7 +313,7 @@ my_proteomics_heat_map_build <- function(input_object,
     dropped <- sum(bad)
     main_matrix <- main_matrix[!bad, , drop = FALSE]
     if (nrow(main_matrix) <= row_km)
-      stop("K-means needs complete rows: only ", nrow(main_matrix), " proteins have no missing values. ",
+      stop("K-means needs complete rows: only ", nrow(main_matrix), " genes have no missing values. ",
            "Impute the data first or use fewer clusters.")
   }
 
@@ -331,7 +331,7 @@ my_proteomics_heat_map_build <- function(input_object,
   legend_mm <- leg_est$z + leg_est$g + (if (isTRUE(show_group_legend)) 8 else 0) + 8      # width of the legend column(s)
   W0 <- width %||% win_w; H0 <- height %||% win_h
   extra_df <- if (length(extra_cols)) sample_metadata[, extra_cols, drop = FALSE] else NULL
-  mk_annot <- function(cl) my_prepare_top_annotation_proteomics(
+  mk_annot <- function(cl) prepare_top_annotation(
     sample_info = sample_metadata, group_colors = group_colors,
     custom_order = custom_order, col_fontsize = col_fontsize,
     group_fontsize = group_fontsize, merge = merge,
@@ -349,10 +349,10 @@ my_proteomics_heat_map_build <- function(input_object,
     if (!side) {
       hdr <- ta$empty_mm + (ta$left_mm - 10) + (1 + n_extra) + 6
       wav <- W0 - legend_mm - gene_mm - dend_mm - 6 - gaps_mm                  # room for the cells, along the samples
-      hav <- H0 - hdr - split_gap                                              # ... along the proteins
+      hav <- H0 - hdr - split_gap                                              # ... along the genes
       s_samp <- wav / nc; s_prot <- hav / nr
     } else {
-      wav <- W0 - ta$left_mm - legend_mm - 12 - split_gap                      # proteins
+      wav <- W0 - ta$left_mm - legend_mm - 12 - split_gap                      # genes
       hav <- H0 - 10 - gene_mm - dend_mm - 4 - gaps_mm                         # samples
       s_samp <- hav / nc; s_prot <- wav / nr
     }
@@ -488,7 +488,7 @@ draw_circular <- function(core) {
       m <- m[hc$order, , drop = FALSE]
     }
   }
-  m <- m[nrow(m):1, , drop = FALSE]                 # as in the original script: first protein first, clockwise
+  m <- m[nrow(m):1, , drop = FALSE]                 # as in the original script: first gene first, clockwise
   on.exit(circlize::circos.clear(), add = TRUE)
   gap <- o$gap; ring_cex <- o$ring_font / 12; gene_cex <- o$gene_font / 12
   nring <- ncol(m)

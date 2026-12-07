@@ -200,7 +200,7 @@ sv_associations <- function(sv, meta, types) {
   list(table = tab, plot = plt)
 }
 
-# ---------- 5. correction for visualisation / protein plots ----------
+# ---------- 5. correction for visualisation / gene plots ----------
 # removes exactly the covariates in `covs` (columns of `md`), protecting the group design
 correct_for_covariates <- function(m, md, covs, group) {
   covs <- covs[covs %in% colnames(md)]

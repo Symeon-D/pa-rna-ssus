@@ -1,6 +1,6 @@
 # ==========================================================
 # Low-count filtering and normalisation for RNA-seq counts (Phase 2)
-# Replaces the proteomic missing-value filter, NormalyzerDE and the "is normalisation needed" cards.
+# Count filtering and normalisation (DESeq2-style filter, TMM / RLE / median-of-ratios).
 # ==========================================================
 
 # Genes worth testing: edgeR::filterByExpr when edgeR is installed, otherwise the same rule written out.

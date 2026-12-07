@@ -1,23 +1,23 @@
-#' Generate High-Resolution Protein Count Barplot
+#' Generate High-Resolution Gene Count Barplot
 #'
 #' @description
-#' Creates a barplot visualizing the number of quantified proteins
+#' Creates a barplot visualizing the number of quantified genes
 #' per sample.
 #'
-#' @param data A numeric matrix or data frame containing protein intensity data.
-#'   Rows should represent proteins and columns should represent samples.
+#' @param data A numeric matrix or data frame containing gene intensity data.
+#'   Rows should represent genes and columns should represent samples.
 #' @param sample_info A data frame containing sample metadata.
 #'   Must include a column named `Group` that matches the keys provided in `group_colors`.
 #' @param group_colors A named vector of colors where names correspond to the `Group` levels
 #'   found in `sample_info`. Example: `c("Vehicle" = "#a6cee3", "Treatment" = "#e31a1c")`.
 #' @param ceiling_num Numeric. The rounding factor for the Y-axis upper limit.
-#'   The maximum protein count is rounded up to the nearest multiple of this number.
+#'   The maximum gene count is rounded up to the nearest multiple of this number.
 #'   Default is `1000`.
 #' @param plot_prefix Character string. A suffix to append to the output filename
 #'   and plot title (e.g., "1st_QC" or "Post_Normalization"). Default is `"1st_QC"`.
 #' @param width Width of the plot.
 #' @param height height of the plot.
-#' @return Generates a PNG file named `Number_of_Proteins_Barplot_[plot_prefix].png`
+#' @return Generates a PNG file named `Number_of_Genes_Barplot_[plot_prefix].png`
 #'   in the current working directory. The function returns `NULL` invisibly.
 #'
 #' @details
@@ -64,7 +64,7 @@ generate_barplot <- function(data,
           las = 2,
           main = "",
           xlab = "",
-          ylab = "Number of quantified proteins",
+          ylab = "Number of quantified genes",
           cex.main = 1.6,
           cex.lab = 1.4,
           col = group_colors[sample_info$Group],
@@ -79,7 +79,7 @@ generate_barplot <- function(data,
   top <- ymax - ymin
   axis_ticks <- pretty(c(0, top), n = 5)
   axis_ticks <- axis_ticks[axis_ticks <= top]
-  if (tail(axis_ticks, 1) < top) {                 # e.g. 4883 proteins: ticks ... 4000 and a last tick at 4900
+  if (tail(axis_ticks, 1) < top) {                 # e.g. 4883 genes: ticks ... 4000 and a last tick at 4900
     if (top - tail(axis_ticks, 1) < 0.06 * top) axis_ticks <- head(axis_ticks, -1)   # avoid two crowded labels
     axis_ticks <- c(axis_ticks, top)
   }
@@ -89,7 +89,7 @@ generate_barplot <- function(data,
        labels = axis_ticks + ymin,
        las = 1)
 
-  title(main = "Proteins quantified per sample",
+  title(main = "Genes quantified per sample",
         line = 2.5,
         cex.main = 1.8)
 

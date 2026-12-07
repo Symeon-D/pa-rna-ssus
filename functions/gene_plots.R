@@ -1,24 +1,24 @@
 # ==========================================================
-# Plots for selected proteins: grid of subplots, one per protein
+# Plots for selected genes: grid of subplots, one per gene
 # ==========================================================
-PROTEIN_PLOT_TYPES <- c("Boxplot" = "boxplot", "Violin" = "violin", "Bar (mean +/- SE)" = "bar",
+GENE_PLOT_TYPES <- c("Boxplot" = "boxplot", "Violin" = "violin", "Bar (mean +/- SE)" = "bar",
                         "Dot / strip" = "dot", "Line (group means +/- SE)" = "line")
 
-protein_long <- function(m, proteins, meta, group_order = NULL) {
-  proteins <- intersect(proteins, rownames(m))
+gene_long <- function(m, genes, meta, group_order = NULL) {
+  genes <- intersect(genes, rownames(m))
   grp <- meta$Group[match(colnames(m), meta$Sample)]
-  df <- do.call(rbind, lapply(proteins, function(p)
-    data.frame(Protein = p, Sample = colnames(m), Group = grp, Value = as.numeric(m[p, ]), stringsAsFactors = FALSE)))
-  df$Protein <- factor(df$Protein, levels = proteins)               # keeps the order the user chose
+  df <- do.call(rbind, lapply(genes, function(p)
+    data.frame(Gene = p, Sample = colnames(m), Group = grp, Value = as.numeric(m[p, ]), stringsAsFactors = FALSE)))
+  df$Gene <- factor(df$Gene, levels = genes)               # keeps the order the user chose
   lv <- unique(grp); df$Group <- factor(df$Group, levels = c(intersect(group_order, lv), setdiff(lv, group_order)))   # group order of the Sample info tab
   df
 }
 
-# brackets: data.frame(Protein, g1, g2, label) -> bracket between two groups with stars (from limma);
-# notes: named character vector (Protein -> text) for contrasts that are not a plain two-group comparison
-protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, free_y = TRUE, colors = NULL,
+# brackets: data.frame(Gene, g1, g2, label) -> bracket between two groups with stars (from limma);
+# notes: named character vector (Gene -> text) for contrasts that are not a plain two-group comparison
+gene_plot_grid <- function(m, genes, meta, type = "boxplot", ncol = 3, free_y = TRUE, colors = NULL,
                               ylab = "log2 expression", brackets = NULL, notes = NULL, group_order = NULL) {
-  df <- protein_long(m, proteins, meta, group_order)
+  df <- gene_long(m, genes, meta, group_order)
   if (!nrow(df)) return(NULL)
   p <- ggplot2::ggplot(df, ggplot2::aes(Group, Value, colour = Group, fill = Group))
   jit <- ggplot2::geom_jitter(width = 0.15, height = 0, size = 1.6, alpha = 0.9, show.legend = FALSE)
@@ -34,18 +34,18 @@ protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, fre
   if (!is.null(colors) && all(levels(df$Group) %in% names(colors)))
     p <- p + ggplot2::scale_colour_manual(values = colors) + ggplot2::scale_fill_manual(values = colors)
   if (!is.null(brackets) && nrow(brackets)) {
-    st <- do.call(rbind, lapply(levels(df$Protein), function(pr) {
-      v <- df$Value[df$Protein == pr]
-      data.frame(Protein = pr, ymax = max(v, na.rm = TRUE), rng = max(diff(range(v, na.rm = TRUE)), 1e-6), stringsAsFactors = FALSE)
+    st <- do.call(rbind, lapply(levels(df$Gene), function(pr) {
+      v <- df$Value[df$Gene == pr]
+      data.frame(Gene = pr, ymax = max(v, na.rm = TRUE), rng = max(diff(range(v, na.rm = TRUE)), 1e-6), stringsAsFactors = FALSE)
     }))
-    b <- merge(brackets, st, by = "Protein")
+    b <- merge(brackets, st, by = "Gene")
     b$x1 <- match(b$g1, levels(df$Group)); b$x2 <- match(b$g2, levels(df$Group))
     b <- b[!is.na(b$x1) & !is.na(b$x2), , drop = FALSE]
     if (nrow(b)) {
-      b$span <- abs(b$x2 - b$x1); b <- b[order(b$Protein, b$span), , drop = FALSE]
-      b$k <- stats::ave(seq_len(nrow(b)), b$Protein, FUN = seq_along)
+      b$span <- abs(b$x2 - b$x1); b <- b[order(b$Gene, b$span), , drop = FALSE]
+      b$k <- stats::ave(seq_len(nrow(b)), b$Gene, FUN = seq_along)
       b$y <- b$ymax + b$k * 0.14 * b$rng; b$tick <- 0.03 * b$rng
-      b$Protein <- factor(b$Protein, levels = levels(df$Protein))
+      b$Gene <- factor(b$Gene, levels = levels(df$Gene))
       p <- p +
         ggplot2::geom_segment(data = b, ggplot2::aes(x = x1, xend = x2, y = y, yend = y), inherit.aes = FALSE, colour = "grey20", linewidth = 0.4) +
         ggplot2::geom_segment(data = b, ggplot2::aes(x = x1, xend = x1, y = y, yend = y - tick), inherit.aes = FALSE, colour = "grey20", linewidth = 0.4) +
@@ -55,11 +55,11 @@ protein_plot_grid <- function(m, proteins, meta, type = "boxplot", ncol = 3, fre
     }
   }
   lab <- ggplot2::as_labeller(function(x) ifelse(x %in% names(notes), paste0(display_name(x), "\n", notes[x]), display_name(x)))
-  p + ggplot2::facet_wrap(~Protein, ncol = ncol, scales = if (free_y) "free_y" else "fixed", labeller = lab) +
+  p + ggplot2::facet_wrap(~Gene, ncol = ncol, scales = if (free_y) "free_y" else "fixed", labeller = lab) +
     ggplot2::labs(x = NULL, y = ylab) +
     ggplot2::theme_bw(base_size = 12) +
     ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1), legend.position = "none",
                    strip.text = ggplot2::element_text(face = "bold"))
 }
 
-protein_plot_height <- function(n, ncol, n_brackets = 0, row_px = 270) max(300, ceiling(max(n, 1) / max(ncol, 1)) * (row_px + 24 * n_brackets) + 40)
+gene_plot_height <- function(n, ncol, n_brackets = 0, row_px = 270) max(300, ceiling(max(n, 1) / max(ncol, 1)) * (row_px + 24 * n_brackets) + 40)

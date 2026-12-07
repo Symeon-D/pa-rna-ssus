@@ -151,7 +151,7 @@ test_that("limma-voom pipeline runs on counts and returns the usual result shape
   for (aw in c(FALSE, TRUE)) {
     r <- run_limma_pipeline(log2(m + 1), des, cm, use_aw = aw, test = "eBayes", trend = FALSE, counts = m)
     expect_true(grepl("voom", r$engine)); expect_equal(nrow(r$tops[[1]]), nrow(m))
-    expect_true(all(c("Protein", "logFC", "adj.P.Val") %in% names(r$tops[[1]])))
+    expect_true(all(c("Gene", "logFC", "adj.P.Val") %in% names(r$tops[[1]])))
     if (aw) expect_length(r$weights, ncol(m))
   }
   blk <- rep(c("a", "b", "c"), length.out = nrow(md))
@@ -191,7 +191,7 @@ test_that("every DE engine returns the common result shape", {
   chk <- function(r) {
     expect_true(all(c("tops", "dt", "single_names", "ftest_names", "rank_stats", "engine") %in% names(r)))
     expect_equal(r$single_names, c("A vs B", "C vs B")); expect_equal(r$ftest_names, "joint")
-    expect_true(all(c("Protein", "logFC", "AveExpr", "t", "P.Value", "adj.P.Val") %in% names(r$tops[["A vs B"]])))
+    expect_true(all(c("Gene", "logFC", "AveExpr", "t", "P.Value", "adj.P.Val") %in% names(r$tops[["A vs B"]])))
     expect_true("F" %in% names(r$tops[["joint"]])); expect_equal(ncol(r$dt), 3)
     expect_true(all(unlist(r$tops[["A vs B"]][, c("P.Value", "adj.P.Val")]) >= 0))
   }
@@ -280,7 +280,7 @@ test_that("filter_min_group follows the DESeq2 recipe", {
 })
 
 test_that("plot_ma survives an NA fold-change threshold", {
-  tt <- data.frame(Protein = c("g1", "g2"), AveExpr = c(1, 2), logFC = c(1, -1))
+  tt <- data.frame(Gene = c("g1", "g2"), AveExpr = c(1, 2), logFC = c(1, -1))
   expect_s3_class(plot_ma(tt, c(g1 = 1, g2 = -1), lfc = NA_real_), "ggplot")
 })
 
@@ -319,7 +319,7 @@ test_that("genes that share a symbol stay separate", {
 
 test_that("volcano colours can follow the calls of the analysis", {
   skip_if_not_installed("ggrepel")
-  top <- data.frame(Protein = c("g1", "g2", "g3"), logFC = c(3, -3, 0.1), AveExpr = 1, t = 1, P.Value = c(1e-6, 1e-6, 0.5), adj.P.Val = c(1e-4, 1e-4, 0.9))
+  top <- data.frame(Gene = c("g1", "g2", "g3"), logFC = c(3, -3, 0.1), AveExpr = 1, t = 1, P.Value = c(1e-6, 1e-6, 0.5), adj.P.Val = c(1e-4, 1e-4, 0.9))
   p <- volcano_from_top(top, "x", sig_calls = c(g1 = 1, g2 = 0, g3 = 0))
   expect_equal(as.character(p$data$Significance[match(c("g1", "g2"), p$data$Gene)]), c("up", "ns"))
 })
@@ -328,6 +328,44 @@ test_that("labels drop the Ensembl id of shared symbols; gene plots follow the g
   expect_equal(display_name(c("Snord3b1 (ENSMUSG00000119262)", "Abc", "X (note)")), c("Snord3b1", "Abc", "X (note)"))
   m <- matrix(1:8, 2, 4, dimnames = list(c("g1", "g2"), paste0("s", 1:4)))
   meta <- data.frame(Sample = paste0("s", 1:4), Group = c("A", "A", "B", "B"), stringsAsFactors = FALSE)
-  expect_equal(levels(protein_long(m, "g1", meta, group_order = c("B", "A"))$Group), c("B", "A"))
-  expect_equal(levels(protein_long(m, "g1", meta)$Group), c("A", "B"))
+  expect_equal(levels(gene_long(m, "g1", meta, group_order = c("B", "A"))$Group), c("B", "A"))
+  expect_equal(levels(gene_long(m, "g1", meta)$Group), c("A", "B"))
+})
+
+test_that("order_like puts the preferred order first", {
+  expect_equal(order_like(c("A", "B", "C"), c("C", "A", "X")), c("C", "A", "B"))
+})
+
+test_that("GSEA filter, Jaccard simplification, running score and metrics", {
+  d <- data.frame(pathway = c("p1", "p2", "p3", "p4"), pval = c(0.001, 0.002, 0.01, 0.2), padj = c(0.01, 0.02, 0.04, 0.5),
+                  ES = c(0.6, 0.55, -0.5, 0.2), NES = c(2, 1.9, -1.8, 0.8), size = c(10, 12, 30, 50), stringsAsFactors = FALSE)
+  d$leadingEdge <- list(c("a", "b", "c", "d"), c("a", "b", "c", "e"), c("x", "y"), c("q"))
+  expect_equal(gsea_filter(d, padj = 0.05)$pathway, c("p1", "p2", "p3"))
+  expect_equal(gsea_filter(d, padj = 0.05, direction = "down")$pathway, "p3")
+  expect_equal(gsea_filter(d, keyword = "P4")$pathway, "p4")
+  expect_equal(gsea_filter(d, padj = 0.05, top_n = 1)$pathway, "p1")
+  expect_equal(gsea_filter(d, le_min = 3)$pathway, c("p1", "p2"))
+  j <- jaccard_matrix(setNames(d$leadingEdge, d$pathway))
+  expect_equal(j["p1", "p2"], 3 / 5); expect_equal(j["p1", "p3"], 0)
+  s <- gsea_simplify(d[1:3, ], "jaccard", 0.5)
+  expect_equal(s$kept, c(TRUE, FALSE, TRUE)); expect_equal(s$cluster[2], "p1")
+  expect_equal(gsea_simplify(d[1:3, ], "jaccard", 0.9)$kept, c(TRUE, TRUE, TRUE))
+  st <- setNames(c(3, 2, 1, 0, -1, -2), paste0("g", 1:6))
+  rs <- gsea_running_score(st, c("g1", "g2"))
+  expect_equal(max(rs$ES), 1); expect_equal(rs$hit, c(TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  expect_equal(gsea_metric(d, "lpadj")[3], -(-log10(0.04)))
+  expect_equal(gsea_nes_data(d, "up", 1)$pathway, "p1"); expect_equal(gsea_nes_data(d, "down", 5)$pathway, "p3")
+  expect_equal(gsea_le_size("a;b;c"), 3L)
+})
+
+test_that("contrast names split into two groups and the grouped dot plot data is built", {
+  sp <- split_contrast(c("KO vs WT", "A_vs_B", "X - Y", "plain"))
+  expect_equal(sp[, 1], c("KO", "A", "X", "plain")); expect_equal(sp[, 2], c("WT", "B", "Y", NA))
+  d <- data.frame(pathway = c("p1", "p2"), pval = c(0.01, 0.02), padj = c(0.02, 0.03), ES = c(0.5, -0.4), NES = c(1.8, -1.6), size = c(10, 20), stringsAsFactors = FALSE)
+  d$leadingEdge <- list(c("a", "b"), c("c"))
+  res <- list(BP = list("KO vs WT" = d, "A vs B" = d))
+  l <- gsea_dot_data(res)
+  expect_equal(nrow(l), 4); expect_true(all(c("numerator", "direction", "le_size") %in% names(l)))
+  expect_equal(nrow(gsea_dot_select(l, "contrast", "none", 1)), 2)   # p1 is the best term of both contrasts
+  m <- gsea_manhattan_data(res, "KO vs WT"); expect_equal(m$x, 1:2)
 })

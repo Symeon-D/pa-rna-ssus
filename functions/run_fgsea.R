@@ -6,11 +6,11 @@
 
 #' Run fgsea on one or more limma contrasts
 #'
-#' Extracts a ranked protein list (by moderated t-statistic) from a fitted
+#' Extracts a ranked gene list (by moderated t-statistic) from a fitted
 #' limma eBayes object and runs fast pre-ranked GSEA via \code{fgsea::fgsea()}.
 #'
 #' Ranking by t-statistic is preferred over logFC because it incorporates
-#' variance information and is more robust to high-variance proteins with large
+#' variance information and is more robust to high-variance genes with large
 #' but unreliable fold changes (Subramanian et al. 2005, PNAS 102:15545;
 #' Korotkevich et al. 2021, bioRxiv fgsea preprint).
 #'
@@ -54,7 +54,7 @@
 #'   \item \strong{NES comparability.} NES is comparable across gene sets
 #'         within one contrast. Cross-contrast NES comparison is only valid
 #'         when ranked lists have similar length — true here since all
-#'         contrasts use the same 3166-protein matrix.
+#'         contrasts use the same 3166-gene matrix.
 #'   \item \strong{Leading edge size.} A set can reach significance with very
 #'         few leading edge genes if they cluster at the ranking extreme.
 #'         Always inspect \code{leadingEdge} length relative to \code{size}.
@@ -187,7 +187,8 @@ run_fgsea <- function(fit,
                       nperm       = 10000,
                       save_dir    = NULL,
                       padj_filter = NULL,
-                      stats_list  = NULL) {   # named list contrast -> named numeric ranking vector (used instead of `fit`)
+                      stats_list  = NULL,     # named list contrast -> named numeric ranking vector (used instead of `fit`)
+                      go_ids      = NULL) {   # named vector pathway name -> GO id: adds a go_id column (needed to simplify GO terms)
   
   # --- Input checks -----------------------------------------------------------
   if (is.null(stats_list) && !inherits(fit, "MArrayLM")) {
@@ -243,7 +244,7 @@ run_fgsea <- function(fit,
                           adjust.method = "BH", p.value = 1, sort.by = "t")
     n_na <- sum(is.na(tt$t))
     if (n_na > 0) {
-      warning(sprintf("%d proteins with NA t-statistics in '%s' excluded from ranking.", n_na, cf))
+      warning(sprintf("%d genes with NA t-statistics in '%s' excluded from ranking.", n_na, cf))
       tt <- tt[!is.na(tt$t), ]
     }
     ranks <- tt$t
@@ -268,6 +269,7 @@ run_fgsea <- function(fit,
     )
     
     res[, contrast := cf]
+    if (!is.null(go_ids)) res[, go_id := unname(go_ids[pathway])]
     res <- res[order(pval)]
     
     # Console summary

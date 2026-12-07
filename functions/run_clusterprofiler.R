@@ -3,8 +3,8 @@
 #' This function performs Over-Representation Analysis using clusterProfiler
 #' and returns results in the same format as run_gprofiler().
 #'
-#' @param gene_vector Character vector of gene/protein IDs to test.
-#' @param background Character vector of background gene/protein IDs.
+#' @param gene_vector Character vector of gene IDs to test.
+#' @param background Character vector of background gene IDs.
 #' @param ont Character. GO ontology: "GO:BP", "GO:CC", or "GO:MF".
 #' @param organism Character. Organism database. Default is "org.Mm.eg.db" (mouse).
 #'   Use "org.Hs.eg.db" for human, "org.Rn.eg.db" for rat.

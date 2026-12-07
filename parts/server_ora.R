@@ -43,7 +43,7 @@ hm_clusters <- reactive({
   tt <- tryCatch(result_table(), error = function(e) NULL)
   if (is.null(tt) || is.null(tt$Cluster)) return(list())     # no cluster column unless rows are clustered
   s <- split(rownames(tt), tt$Cluster)
-  if (length(s) < 2) return(list())            # a single cluster = all proteins, nothing new
+  if (length(s) < 2) return(list())            # a single cluster = all genes, nothing new
   setNames(s, paste0("c", names(s)))
 })
 ora_all_sets <- reactive(c(all_subsets(), hm_clusters()))

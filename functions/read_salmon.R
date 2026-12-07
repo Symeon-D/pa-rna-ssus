@@ -31,25 +31,33 @@ find_salmon_files <- function(dir) {
 
 # reads the optional per-sample QC files; every file is optional. Returns a data frame (+ attribute 'fld' = fragment length distributions)
 read_salmon_qc <- function(files) {
-  rd_json <- function(p) if (file.exists(p)) tryCatch(jsonlite::fromJSON(p), error = function(e) NULL) else NULL
-  g <- function(x, k, default = NA) { v <- x[[k]]; if (is.null(v) || !length(v)) default else v[[1]] }
+  # Salmon writes bare NaN / inf for some fields, which is not valid JSON: they are read as null
+  rd_json <- function(p) if (file.exists(p)) tryCatch({
+    txt <- paste(readLines(p, warn = FALSE), collapse = "
+")
+    jsonlite::fromJSON(gsub("(?<![A-Za-z\"])-?(nan|inf|infinity)(?![A-Za-z\"])", "null", txt, ignore.case = TRUE, perl = TRUE))
+  }, error = function(e) NULL) else NULL
+  g <- function(x, k, default = NA) { v <- if (is.list(x)) x[[k]] else NULL; if (is.null(v) || !length(v)) default else v[[1]] }
+  # a QC file is looked for at its usual place first, then anywhere below the sample folder
+  find1 <- function(d, rel) { f <- file.path(d, rel); if (file.exists(f)) return(f)
+    h <- list.files(d, pattern = paste0("^", basename(rel), "$"), recursive = TRUE, full.names = TRUE); if (length(h)) h[1] else f }
   fld <- list()
   rows <- lapply(seq_along(files), function(i) {
     d <- dirname(files[[i]]); nm <- names(files)[i]
-    mi  <- rd_json(file.path(d, "aux_info", "meta_info.json"))
-    lf  <- rd_json(file.path(d, "lib_format_counts.json"))
-    ci  <- rd_json(file.path(d, "cmd_info.json"))
-    fl  <- file.path(d, "libParams", "flenDist.txt")
+    mi  <- rd_json(find1(d, "aux_info/meta_info.json"))
+    lf  <- rd_json(find1(d, "lib_format_counts.json"))
+    ci  <- rd_json(find1(d, "cmd_info.json"))
+    fl  <- find1(d, "libParams/flenDist.txt")
     flen <- if (file.exists(fl)) tryCatch(scan(fl, quiet = TRUE), error = function(e) NULL) else NULL
     if (length(flen) > 1 && sum(flen) > 0) fld[[nm]] <<- flen / sum(flen)
-    lg <- file.path(d, "logs", "salmon_quant.log")
+    lg <- find1(d, "logs/salmon_quant.log")
     nwarn <- if (file.exists(lg)) tryCatch(sum(grepl("\\[warning\\]", readLines(lg, warn = FALSE), ignore.case = TRUE)), error = function(e) NA) else NA
     opts <- if (!is.null(ci)) paste(intersect(c("gcBias", "seqBias", "posBias", "validateMappings", "allowDovetail"), names(ci)), collapse = ",") else NA
     lt <- if (!is.null(mi$library_types)) paste(mi$library_types, collapse = ",") else g(lf, "expected_format")
     data.frame(Sample = nm,
                ReadsProcessed = as.numeric(g(mi, "num_processed")),
                ReadsMapped    = as.numeric(g(mi, "num_mapped")),
-               MappingRate    = as.numeric(g(mi, "percent_mapped")),
+               MappingRate    = { pm <- as.numeric(g(mi, "percent_mapped")); if (is.na(pm)) 100 * as.numeric(g(mi, "num_mapped")) / as.numeric(g(mi, "num_processed")) else pm },
                LibraryType    = as.character(lt),
                CompatibleFragmentRatio = as.numeric(g(lf, "compatible_fragment_ratio")),
                SalmonVersion  = as.character(g(mi, "salmon_version")),
@@ -62,6 +70,7 @@ read_salmon_qc <- function(files) {
   })
   qc <- do.call(rbind, rows)
   attr(qc, "fld") <- fld
+  attr(qc, "found") <- c(meta_info = sum(!is.na(qc$ReadsProcessed)), flenDist = length(fld), samples = nrow(qc))
   qc
 }
 
@@ -71,6 +80,9 @@ salmon_qc_warnings <- function(qc) {
   if (length(unique(stats::na.omit(qc$SalmonVersion))) > 1) w <- c(w, "Samples were quantified with different Salmon versions: consider a batch covariate.")
   if (length(unique(stats::na.omit(qc$IndexHash))) > 1) w <- c(w, "Samples were quantified against different indexes (index hash differs).")
   if (length(unique(stats::na.omit(qc$LibraryType))) > 1) w <- c(w, "Library types differ between samples: check strandedness.")
+  fo <- attr(qc, "found")
+  if (!is.null(fo) && fo[["meta_info"]] < fo[["samples"]])
+    w <- c(w, sprintf("aux_info/meta_info.json was readable for %d of %d samples: the mapping rate is missing for the others.", fo[["meta_info"]], fo[["samples"]]))
   low <- qc$Sample[!is.na(qc$MappingRate) & qc$MappingRate < 50]
   if (length(low)) w <- c(w, paste0("Mapping rate below 50 %: ", paste(low, collapse = ", "), "."))
   if (length(unique(stats::na.omit(qc$Options))) > 1) w <- c(w, "Salmon options (gcBias / seqBias ...) differ between samples.")

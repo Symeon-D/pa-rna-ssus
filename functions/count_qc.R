@@ -10,6 +10,7 @@
 .qc_fill <- function(p, colors, aes = c("fill", "colour")) {
   aes <- match.arg(aes)
   if (is.null(colors)) return(p)
+  lv <- unique(as.character(p$data$Group)); if (!all(lv %in% names(colors))) return(p)    # groups without a colour: default palette (keeps the legend)
   if (aes == "fill") p + ggplot2::scale_fill_manual(values = colors, name = "Group")
   else p + ggplot2::scale_colour_manual(values = colors, name = "Group")
 }

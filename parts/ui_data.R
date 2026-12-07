@@ -22,6 +22,10 @@ tab_data <- function() {
       .data-scroll::-webkit-scrollbar-thumb { background: #bbb; border-radius: 4px; }
       .expr-tbl th, .expr-tbl td { padding: 2px 5px !important; white-space: nowrap; }
       .excl-ico { cursor: pointer; color: #337ab7; } .excl-on { color: #a94442; }
+      .sort-wrap { display: inline-block; margin-left: 5px; line-height: 0.9; vertical-align: middle; }
+      .sort-ico { display: block; font-size: 11px; color: #bbb; cursor: pointer; } .sort-ico:hover { color: #337ab7; } .sort-ico.sort-on { color: #d9534f; }
+      #meta_dt table.dataTable thead th { background-image: none !important; cursor: text; }
+      #meta_dt table.dataTable thead th::before, #meta_dt table.dataTable thead th::after, #meta_dt .dt-column-order { display: none !important; }
       tr.row-excl td { opacity: .35; } tr.row-excl td:first-child { opacity: 1; }
       .qc-cell h5 { margin: 2px 0; font-weight: 600; }
       .qc-cell { margin-bottom: 4px; }")),

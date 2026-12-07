@@ -1,5 +1,5 @@
 # ======================= BACKGROUND JOBS + STOP BUTTON =======================
-# Heavy tasks (ORA, imputation, NormalyzerDE) run in a separate R process (callr)
+# Heavy tasks (ORA, GSEA, Salmon reading) run in a separate R process (callr)
 # so that the "Stop process" button can really kill them.
 # per-session scratch folder for analysis outputs; removed when the session ends
 session_tmp <- file.path(tempdir(), paste0("tk_", session$token))

@@ -19,8 +19,8 @@
     app_gen()
     eng <- if (count_mode()) (input$de_engine %||% "voom") else "trend"
     om <- tagList(
-      checkboxInput("de_omnibus", if (eng == "deseq2") "Omnibus LRT first, then Wald post-hoc (like one-way ANOVA + post hoc)"
-                                  else "Omnibus F-test first, then post-hoc contrasts (like one-way ANOVA + post hoc)", isolate(input$de_omnibus) %||% FALSE),
+      checkboxInput("de_omnibus", if (eng == "deseq2") "Also run the omnibus LRT (genes that change in any group, listed as its own table; the Wald contrasts are unchanged unless limited below)"
+                                  else "Also run the omnibus F-test (genes that change in any group, listed as its own table; the contrasts are unchanged unless limited below)", isolate(input$de_omnibus) %||% FALSE),
       conditionalPanel("input.de_omnibus", checkboxInput("de_omnibus_gate",
         "Call post-hoc differences only for genes significant in the omnibus test", isolate(input$de_omnibus_gate) %||% FALSE)))
     if (eng == "deseq2") return(tagList(helpText("Wald test per contrast; joint F-tests use the likelihood-ratio test."), om))
@@ -68,7 +68,7 @@
     md$Group_de <- factor(make.names(md$Group), levels = make.names(unique(md$Group)))
     md
   })
-  de_levels <- reactive(levels(de_meta()$Group_de))
+  de_levels <- reactive(order_like(levels(de_meta()$Group_de), make.names(group_levels_all())))   # dropdowns follow the group order of the Sample info tab (design / results keep the file order)
 
   # data with exactly the covariates of the DE design removed (NULL when the design had none)
   corrected_expr <- reactive({
@@ -79,13 +79,13 @@
   })
   corrected_ok <- reactive(!is.null(tryCatch(corrected_expr(), error = function(e) NULL)))
 
-  # ---- protein lists: significant proteins of the chosen contrasts, largest |t| first ----
+  # ---- gene lists: significant genes of the chosen contrasts, largest |t| first ----
   ordered_lists <- function(contrasts) {
     r <- de_res(); req(r)
     cns <- intersect(contrasts, r$single_names); allp <- rownames(r$dt)
     if (!length(cns)) return(list(sig = character(0), all = allp))
     dtm <- dt_matrix(r$dt)
-    tm <- vapply(cns, function(cn) { tt <- r$tops[[cn]]; v <- abs(setNames(tt$t, tt$Protein)[allp]); v[is.na(v)] <- 0; v }, numeric(length(allp)))
+    tm <- vapply(cns, function(cn) { tt <- r$tops[[cn]]; v <- abs(setNames(tt$t, tt$Gene)[allp]); v[is.na(v)] <- 0; v }, numeric(length(allp)))
     sg <- vapply(cns, function(cn) dtm[allp, cn] != 0, logical(length(allp)))
     tm <- matrix(tm, nrow = length(allp), dimnames = list(allp, cns)); sg <- matrix(sg, nrow = length(allp), dimnames = list(allp, cns))
     is_sig <- rowSums(sg) > 0
@@ -100,16 +100,16 @@
   # ---- volcano search bar: N <-> bar ----
   vol_lists <- reactive(ordered_lists(input$vol_contrasts %||% de_res()$single_names))
   vi <- picker_inputs(vol_lists)
-  vol_picker <- protein_picker_server("pp_vol", sig = vi$sig, all = vi$all)
+  vol_picker <- gene_picker_server("pp_vol", sig = vi$sig, all = vi$all)
   vol_skip <- reactiveVal(NULL)
   vol_topn <- function(n) {                                    # top n by |t| of every selected volcano
     r <- de_res(); cns <- intersect(input$vol_contrasts %||% character(0), r$single_names)
     dtm <- dt_matrix(r$dt)
     unique(unlist(lapply(cns, function(cn) {
       tt <- r$tops[[cn]]
-      sigp <- rownames(dtm)[dtm[, cn] != 0]                     # only significant proteins are labelled: fewer than n -> just those
-      tt <- tt[tt$Protein %in% sigp, , drop = FALSE]
-      utils::head(tt$Protein[order(-abs(tt$t))], n)
+      sigp <- rownames(dtm)[dtm[, cn] != 0]                     # only significant genes are labelled: fewer than n -> just those
+      tt <- tt[tt$Gene %in% sigp, , drop = FALSE]
+      utils::head(tt$Gene[order(-abs(tt$t))], n)
     })))
   }
   # N is applied only once the user stops typing / clicking (the last value wins, no flicker through 5, 6, 7 ...)
@@ -131,53 +131,53 @@
     if (!is.null(n) && !is.na(n) && as.numeric(n) != len) { vol_skip(len); updateNumericInput(session, "vol_nlab", value = len) }
   }, ignoreInit = TRUE)
 
-  # ---- protein plots ----
+  # ---- gene plots ----
   pp_lists <- reactive(ordered_lists(input$pp_contrasts %||% de_res()$single_names))
   pi_ <- picker_inputs(pp_lists)
-  pp_picker <- protein_picker_server("pp_de", sig = pi_$sig, all = pi_$all)
+  pp_picker <- gene_picker_server("pp_de", sig = pi_$sig, all = pi_$all)
   pp_default <- reactive({                                     # top 2 (largest |t|) of every selected contrast
     r <- de_res(); req(r); cns <- intersect(input$pp_contrasts %||% r$single_names, r$single_names)
-    unique(unlist(lapply(cns, function(cn) { tt <- r$tops[[cn]]; utils::head(tt$Protein[order(-abs(tt$t))], 2) })))
+    unique(unlist(lapply(cns, function(cn) { tt <- r$tops[[cn]]; utils::head(tt$Gene[order(-abs(tt$t))], 2) })))
   })
   observeEvent(list(input$pp_contrasts, de_res(), pp_picker$ready()), {    # default: top 2 of each contrast, shown in the bar
     req(de_res()); pp_picker$set(pp_default())
   })
-  pp_proteins <- reactive(pp_picker$selected())
+  pp_genes <- reactive(pp_picker$selected())
   pp_expr <- reactive(if (corrected_ok()) corrected_expr() else final_expr())      # corrected whenever the design had covariates
 
   # significance from the limma results (adjusted p of each contrast): plain two-group contrasts get a bracket,
-  # other contrasts (interactions ...) a note under the protein name
+  # other contrasts (interactions ...) a note under the gene name
   pp_stats <- reactive({
-    r <- de_res(); req(r); cdf <- r$contrast_df; prot <- pp_proteins(); show_ns <- isTRUE(input$pp_ns)
+    r <- de_res(); req(r); cdf <- r$contrast_df; prot <- pp_genes(); show_ns <- isTRUE(input$pp_ns)
     cns <- intersect(input$pp_contrasts %||% r$single_names, r$single_names)
     star <- function(p) ifelse(p < 0.001, "***", ifelse(p < 0.01, "**", ifelse(p < 0.05, "*", "ns")))
     br <- list(); nt <- list()
     for (cn in cns) {
       row <- cdf[cdf$name == cn, , drop = FALSE]; if (!nrow(row)) next
-      tt <- r$tops[[cn]]; padj <- setNames(tt$adj.P.Val, tt$Protein)[prot]; lab <- star(padj)
+      tt <- r$tops[[cn]]; padj <- setNames(tt$adj.P.Val, tt$Gene)[prot]; lab <- star(padj)
       keep <- !is.na(padj) & (show_ns | lab != "ns"); if (!any(keep)) next
       mt <- regmatches(row$expr[1], regexec("^\\s*([A-Za-z0-9._]+)\\s*-\\s*([A-Za-z0-9._]+)\\s*$", row$expr[1]))[[1]]
-      if (length(mt) == 3) br[[length(br) + 1]] <- data.frame(Protein = prot[keep], g1 = lab_of(mt[3]), g2 = lab_of(mt[2]), label = lab[keep])
-      else nt[[length(nt) + 1]] <- data.frame(Protein = prot[keep], txt = paste0(cn, " ", lab[keep]))
+      if (length(mt) == 3) br[[length(br) + 1]] <- data.frame(Gene = prot[keep], g1 = lab_of(mt[3]), g2 = lab_of(mt[2]), label = lab[keep])
+      else nt[[length(nt) + 1]] <- data.frame(Gene = prot[keep], txt = paste0(cn, " ", lab[keep]))
     }
     brackets <- if (length(br)) do.call(rbind, br) else NULL
-    notes <- if (length(nt)) { d <- do.call(rbind, nt); vapply(split(d$txt, d$Protein), paste, "", collapse = "; ") } else NULL
-    list(brackets = brackets, notes = notes, n_brk = if (is.null(brackets)) 0 else max(table(brackets$Protein)))
+    notes <- if (length(nt)) { d <- do.call(rbind, nt); vapply(split(d$txt, d$Gene), paste, "", collapse = "; ") } else NULL
+    list(brackets = brackets, notes = notes, n_brk = if (is.null(brackets)) 0 else max(table(brackets$Gene)))
   })
   pp_obj <- reactive({
-    validate(need(length(pp_proteins()) > 0, "Select genes in the search bar."))
+    validate(need(length(pp_genes()) > 0, "Select genes in the search bar."))
     st <- pp_stats()
-    p <- protein_plot_grid(pp_expr(), pp_proteins(), sample_meta(), input$pp_type %||% "boxplot",
+    p <- gene_plot_grid(pp_expr(), pp_genes(), sample_meta(), input$pp_type %||% "boxplot",
                            input$pp_ncol %||% 4, isTRUE(input$pp_free %||% TRUE), group_colors_all(),
                            brackets = st$brackets, notes = st$notes, group_order = group_levels_all())
-    validate(need(length(pp_proteins()) > 0, "Select genes in the search bar."), need(!is.null(p), "None of the selected genes is in the data."))
+    validate(need(length(pp_genes()) > 0, "Select genes in the search bar."), need(!is.null(p), "None of the selected genes is in the data."))
     p
   })
-  pp_h <- function() protein_plot_height(length(pp_proteins()), input$pp_ncol %||% 4, tryCatch(pp_stats()$n_brk, error = function(e) 0))
+  pp_h <- function() gene_plot_height(length(pp_genes()), input$pp_ncol %||% 4, tryCatch(pp_stats()$n_brk, error = function(e) 0))
   output$pp_plot <- renderPlot(pp_obj(), res = 100, height = function() tryCatch(pp_h(), error = function(e) 400))
   output$dl_pp <- downloadHandler(filename = function() "gene_plots.png",
     content = function(file) {
-      nc <- input$pp_ncol %||% 4; n <- length(pp_proteins())
+      nc <- input$pp_ncol %||% 4; n <- length(pp_genes())
       ggplot2::ggsave(file, pp_obj(), width = 3.3 * min(nc, max(n, 1)), height = pp_h() / 100 * 1.05,
                       dpi = 300, bg = "white", limitsize = FALSE)
     })
@@ -456,19 +456,20 @@
                       adjust.method = input$dt_adjust, p.value = input$dt_p, shrink = input$de_shrink %||% "none",
                       avg_len = if (eng == "deseq2" && isTRUE(input$de_len_offset) && !is.null(cnt)) len_for(cnt) else NULL,
                       progress = function(m) setProgress(detail = m)))
+      if (!is.null(om_name)) res$omni_name <- om_name       # shown once, on top of the contrast summary
       if (!is.null(om_name) && isTRUE(input$de_omnibus_gate) && om_name %in% colnames(res$dt)) {   # post-hoc calls only where the omnibus test is significant
         dtm <- res$dt; ns <- dt_matrix(dtm)[, om_name] == 0
         for (cn in res$single_names) dtm[ns, cn] <- 0L
         res$dt <- dtm
         res$engine <- paste(res$engine, "(post-hoc calls limited to omnibus-significant genes)")
-        res$omni_gated <- om_name                          # the omnibus table adds nothing then: it is not listed again
+        res$omni_gated <- om_name
       }
       for (w in res$warnings) showNotification(w, type = "warning", duration = 15)
       if (!is.null(cnt)) res$base_mean <- rowMeans(cnt, na.rm = TRUE)      # mean raw count per gene (low-expression note)
       res$gene_info <- tryCatch(gene_info(), error = function(e) NULL)    # gene_id / symbol of every row
       res$covs <- input$de_covs %||% character(0)             # covariates of this design (for the corrected data)
       res$lfc <- log2(fc_val())                              # fold-change threshold of this run (volcano plots)
-      res$contrast_df <- cdf                                   # contrasts of this run (for the protein-plot significance)
+      res$contrast_df <- cdf                                   # contrasts of this run (for the gene-plot significance)
       de_res(res)
       updateTabsetPanel(session, "de_tabs", selected = "Results")
       showNotification("Differential analysis finished.", type = "message")
@@ -487,7 +488,17 @@
                      download = paste0("limma_", fname(cn), ".csv"), class = "btn btn-xs btn-default",
                      title = "Full limma result of this contrast"))))
     low <- if (is.null(r$base_mean)) NULL else vapply(colnames(m), function(cn) sum(r$base_mean[rownames(m)[m[, cn] != 0]] < 10, na.rm = TRUE), numeric(1))
+    om <- r$omni_name
+    om_ui <- if (!is.null(om) && om %in% colnames(dt_matrix(r$dt))) {
+      calls <- dt_matrix(r$dt)[, om]
+      tags$p(tags$b("Omnibus test"), sprintf(" (all groups together, adj. p < %g): %d genes up or down in at least one comparison, %d not significant. ",
+                                              r$p_value, sum(calls != 0), sum(calls == 0)),
+             tags$a(icon("download"), href = csv_data_uri(as_names(r$tops[[om]])), download = "omnibus_test.csv",
+                    class = "btn btn-xs btn-default", title = "Full statistics of the omnibus test"),
+             if (!is.null(r$omni_gated)) tags$span(style = "color:#777;", " The contrasts below are limited to these genes."))
+    }
     tagList(
+      om_ui,
       tags$table(class = "table table-condensed table-hover", style = "width:auto;",
         tags$thead(tags$tr(tags$th("Contrast"), tags$th("Up"), tags$th("Down"), tags$th("NS"), tags$th(""))),
         tags$tbody(rows)),
@@ -534,7 +545,7 @@
 
   # joint F-tests: same Up / Down / NS structure, one row per component contrast
   output$ftest_summary_ui <- renderUI({
-    r <- de_res(); req(r); fn <- setdiff(r$ftest_names, r$omni_gated)
+    r <- de_res(); req(r); fn <- setdiff(r$ftest_names, r$omni_name)
     if (!length(fn)) return(NULL)
     tagList(
       hr(), h5("Joint F-tests / multi-coefficient effects"),
@@ -548,7 +559,7 @@
       tableOutput("f_summary_tbl"))
   })
   output$f_summary_tbl <- renderTable({
-    r <- de_res(); fn <- setdiff(r$ftest_names, r$omni_gated); req(r, length(fn) > 0)
+    r <- de_res(); fn <- setdiff(r$ftest_names, r$omni_name); req(r, length(fn) > 0)
     do.call(rbind, lapply(fn, function(nm) {
       tt <- r$tops[[nm]]; cols <- grep("_call$", names(tt), value = TRUE)
       data.frame(`F-test` = nm, Contrast = sub("_call$", "", cols),
@@ -573,16 +584,16 @@
         numericInput("vol_nlab", "Number of labels", 5, min = 0, step = 1, width = fit_w("Number of labels", "10")),
         numericInput("vol_label_size", "Label size", 2.5, min = 1, max = 8, step = 0.5, width = fit_w("Label size", "2.5")),
         checkboxInput("vol_grid", "Grid lines", FALSE)),
-      protein_picker_ui("pp_vol", "Search / highlight genes (the labelled genes; the number above fills this bar)"),
+      gene_picker_ui("pp_vol", "Search / highlight genes (the labelled genes; the number above fills this bar)"),
       uiOutput("volcano_cards"),
       hr(), h4("Gene plots"),
       ctl_row(
         ctl_dd("Contrasts", checkboxGroupInput("pp_contrasts", NULL, choices = cn, selected = cn)),
-        selectInput("pp_type", "Plot type", PROTEIN_PLOT_TYPES, width = fit_w("Plot type", names(PROTEIN_PLOT_TYPES))),
+        selectInput("pp_type", "Plot type", GENE_PLOT_TYPES, width = fit_w("Plot type", names(GENE_PLOT_TYPES))),
         numericInput("pp_ncol", "Subplots per row", 4, min = 1, max = 8, width = fit_w("Subplots per row", "4")),
         checkboxInput("pp_free", "Free y-axis", FALSE),
         checkboxInput("pp_ns", "show ns", FALSE)),
-      protein_picker_ui("pp_de", "Genes to plot (the top 2 of every selected contrast are selected by default)"),
+      gene_picker_ui("pp_de", "Genes to plot (the top 2 of every selected contrast are selected by default)"),
       plotOutput("pp_plot", height = "auto"), downloadButton("dl_pp", "PNG"),
       hr(), h4("Differentially expressed genes per contrast"),
       ctl_row(
@@ -639,9 +650,9 @@
     d <- if (!is.null(nt)) { nt <- nt[order(nt$pvalue), , drop = FALSE]; rownames(nt) <- NULL; nt }
          else { tt <- r$tops[[cn]]; tt[order(-abs(tt$t)), , drop = FALSE] }
     gi <- r$gene_info                                          # Salmon / GENCODE: gene_id (with version) and symbol, like the Tau22 tables
-    if (!is.null(gi) && "Protein" %in% names(d)) {
-      k <- match(d$Protein, gi$row)
-      d <- cbind(data.frame(gene_id = gi$gene_id[k], symbol = gi$symbol[k], stringsAsFactors = FALSE), d[, setdiff(names(d), "Protein"), drop = FALSE])
+    if (!is.null(gi) && "Gene" %in% names(d)) {
+      k <- match(d$Gene, gi$row)
+      d <- cbind(data.frame(gene_id = gi$gene_id[k], symbol = gi$symbol[k], stringsAsFactors = FALSE), d[, setdiff(names(d), "Gene"), drop = FALSE])
       d$gene_id[is.na(d$gene_id)] <- d$symbol[is.na(d$gene_id)]
       return(d)
     }
@@ -657,7 +668,7 @@
     volcano_from_top(r$tops[[i]], title = names(r$tops)[i],
                      filter_choice = "adj.P.Val", y_axis_choice = input$vol_y,
                      l2FC_thresh = r$lfc %||% log2(1.2), p_thresh = r$p_value %||% 0.05,   # the thresholds of the DE run
-                     genes = vol_picker$selected(),            # the bar proteins are THE labels: boxed, coloured by side
+                     genes = vol_picker$selected(),            # the bar genes are THE labels: boxed, coloured by side
                      grid_lines = isTRUE(input$vol_grid), label_size = input$vol_label_size,
                      sig_calls = { cl <- dt_matrix(r$dt)[, names(r$tops)[i]]; names(cl) <- rownames(r$dt); cl })   # colours = the calls of the analysis
   }
@@ -718,7 +729,7 @@
       dt <- de_res()$dt
       wide <- setNames(data.frame(rownames(dt), check.names = FALSE), id_label())
       for (cn in names(de_res()$tops)) {
-        tt <- de_res()$tops[[cn]]; idx <- match(rownames(dt), tt$Protein)
+        tt <- de_res()$tops[[cn]]; idx <- match(rownames(dt), tt$Gene)
         if ("F" %in% colnames(tt)) wide[[paste0(cn, "_F")]] <- tt$F[idx]
         wide[[paste0(cn, "_logFC")]]     <- tt$logFC[idx]
         wide[[paste0(cn, "_adj.P.Val")]] <- tt$adj.P.Val[idx]
@@ -735,9 +746,9 @@
 
   pre_subsets <- reactiveVal(list())
   custom_subsets <- reactiveVal(list())
-  make_pre_subsets <- function(methods, min_proteins) {
+  make_pre_subsets <- function(methods, min_genes) {
     unlist(lapply(methods, function(mt)
-      get_all_subsets_from_decideTests(de_res()$dt, method = mt, min_proteins = min_proteins)),
+      get_all_subsets_from_decideTests(de_res()$dt, method = mt, min_genes = min_genes)),
       recursive = FALSE)
   }
   # all subsets (per-contrast AND venn) are generated automatically when the DE analysis finishes
@@ -800,7 +811,7 @@
     })
 
 
-  # ---- Venn of significant proteins: redraws automatically when any option changes ----
+  # ---- Venn of significant genes: redraws automatically when any option changes ----
   # an F-test and ordinary contrasts exclude each other in the selection
   venn_prev <- reactiveVal(character())
   observeEvent(de_res(), venn_prev(character()))
@@ -822,7 +833,7 @@
     f <- intersect(sel, names(fs))
     if (length(f)) {
       nm <- f[1]; tt <- r$tops[[nm]]; mem <- fs[[nm]]
-      calls <- as.matrix(tt[, paste0(mem, "_call"), drop = FALSE]); colnames(calls) <- mem; rownames(calls) <- tt$Protein
+      calls <- as.matrix(tt[, paste0(mem, "_call"), drop = FALSE]); colnames(calls) <- mem; rownames(calls) <- tt$Gene
       list(members = mem, dt = calls, kind = "F", name = nm)
     } else list(members = sel, dt = r$dt, kind = "t", name = NA)
   })

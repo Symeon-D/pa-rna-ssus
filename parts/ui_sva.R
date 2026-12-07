@@ -39,7 +39,7 @@ tab_sva <- function() {
                  uiOutput("sva_result_ui")),
         tabPanel("Post-correction check", br(),
                  helpText("Removes the carried SVs (and any known covariates ticked below) from the data and shows how the PCA and the variance partitioning change.",
-                          "In the differential analysis the same covariates must be in the design; the heatmap and protein plots then use the corrected data automatically."),
+                          "In the differential analysis the same covariates must be in the design; the heatmap and gene plots then use the corrected data automatically."),
                  fluidRow(column(5, uiOutput("sva_remove_ui")),
                           column(4, uiOutput("sva_pca_ui")),
                           column(3, br(), actionButton("sva_post_run", "Run post-correction check", class = "btn-primary"))),

@@ -109,3 +109,16 @@ Copy of Pro-teus at commit `bbf1820` with new branding.
 ### Round 8
 - Result tables (Salmon + GENCODE) carry gene_id (with version) and symbol columns like the Tau22 tables; plots label genes with the symbol only.
 - Gene plots (renamed from Protein plots) show the groups in the order of the Sample info tab.
+
+### Round 9
+- Proteomics wording removed: files `gene_plots.R`, `gene_picker.R`, `volcano_plot_fn.R`, `gprofiler_helpers.R`, demo file `data/demo_counts.csv`; functions `gene_plot_grid`, `gene_picker_*`, `make_volcano_plot`, `heat_map_build`; the internal result column `Protein` is now `Gene`.
+- Sample info table: small up/down arrows beside every column name sort the table (a click on the name still renames).
+- Contrasts dropdowns follow the group order of the Sample info tab (the design and the results are unchanged).
+- Omnibus option reworded: it adds its own table of genes that change in any group; the contrasts are only limited when the gate is ticked.
+- GSEA: several methods (fgsea, clusterProfiler GSEA) in one common result table; a bar with filters (padj, pval, direction, |NES|, set size, leading edge, name, top N) and redundancy removal (Jaccard of the leading edge, rrvgo, simplify rule) valid for every plot and method; NES plot with up/down/both and a choice of axis and colour metric; grouped dot plot (x and panels by contrast, ontology, direction, group 1 / group 2); Manhattan plot; running-score plot.
+
+### Round 10
+- Sample info: the sort arrows go back to the original row order when the active arrow is clicked again (hidden row-index column).
+- Salmon QC: the QC files are also found when they are not at the standard place below the sample folder, NaN / inf values in meta_info.json no longer break the parsing, the mapping rate falls back to mapped / processed reads, and a warning says for how many samples meta_info.json could be read. QC plots keep their legend when a group has no colour.
+- Omnibus test: one line above the contrast table (genes significant in at least one comparison, not significant, download); shown also when the post-hoc calls are limited to these genes; no longer repeated per contrast.
+- GSEA: clusterProfiler GSEA uses permutation p-values (fixes the `match.arg(method ...)` error); the Monte Carlo wording is removed.

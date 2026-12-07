@@ -138,8 +138,8 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
   }
   names(tops) <- colnames(cfit)
   tops <- lapply(tops, function(tt) {
-    tt$Protein <- rownames(tt)
-    tt[, c("Protein", setdiff(colnames(tt), "Protein")), drop = FALSE]
+    tt$Gene <- rownames(tt)
+    tt[, c("Gene", setdiff(colnames(tt), "Gene")), drop = FALSE]
   })
 
   dt <- decideTests(final_fit, method = dt_method, adjust.method = adjust.method,
@@ -162,9 +162,9 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
         calls <- as.matrix(calls); calls[is.na(calls)] <- 0
         cl <- as.data.frame(calls[rownames(tt0), , drop = FALSE]); colnames(cl) <- paste0(cols, "_call")
         lf <- tt0[, seq_along(cols), drop = FALSE]; colnames(lf) <- cols      # one logFC column per contrast
-        tt <- cbind(data.frame(Protein = rownames(tt0), F = tt0$F, P.Value = tt0$P.Value, adj.P.Val = tt0$adj.P.Val,
+        tt <- cbind(data.frame(Gene = rownames(tt0), F = tt0$F, P.Value = tt0$P.Value, adj.P.Val = tt0$adj.P.Val,
                                check.names = FALSE), lf, data.frame(AveExpr = tt0$AveExpr), cl)
-        rownames(tt) <- tt$Protein
+        rownames(tt) <- tt$Gene
         tops[[nm]] <- tt
         # "significant" = joint F-test AND at least one component called (so the fold-change threshold applies)
         any_call <- rowSums(calls[rownames(tt), , drop = FALSE] != 0) > 0
@@ -178,13 +178,13 @@ run_limma_pipeline <- function(y, design, contrast_matrix,
        p_value = p.value, fsets = fsets, single_names = setdiff(order_names, names(fsets)), ftest_names = names(fsets), correlation = corr, weights = aw,
        design = design, contrast_matrix = contrast_matrix, test = test, engine = engine,
        voom_xy = voom_xy, voom_line = voom_line,
-       rank_stats = lapply(tops[setdiff(order_names, names(fsets))], function(tt) setNames(tt$t, tt$Protein)))
+       rank_stats = lapply(tops[setdiff(order_names, names(fsets))], function(tt) setNames(tt$t, tt$Gene)))
 }
 
 # ---- predefined subsets (your function, with small guards) -
 get_all_subsets_from_decideTests <- function(dt_results,
                                              method = c("venn", "contrast"),
-                                             min_proteins = 5) {
+                                             min_genes = 5) {
   method <- match.arg(method)
   df <- as.data.frame(dt_matrix(dt_results), check.names = FALSE)
   df[is.na(df)] <- 0
@@ -222,7 +222,7 @@ get_all_subsets_from_decideTests <- function(dt_results,
     }
   }
   if (!length(subsets)) return(list())
-  subsets[vapply(subsets, length, integer(1)) >= min_proteins]
+  subsets[vapply(subsets, length, integer(1)) >= min_genes]
 }
 
 # ---- custom logic template --------------------------------
@@ -247,16 +247,15 @@ subset_from_rules <- function(dtm, rules, mode = c("AND", "OR"), only = FALSE) {
 }
 
 # ==========================================================
-# Volcano wrapper around your my_volcano_plot_proteomics()
+# Volcano wrapper around your make_volcano_plot()
 # (it saves a PNG into the working dir; we run it in a temp dir and keep the ggplot)
 # ==========================================================
 volcano_from_top <- function(top, title, filter_choice = "adj.P.Val", y_axis_choice = "P.Value",
                              l2FC_thresh = 1, p_thresh = 0.05, genes = character(0),
                              grid_lines = FALSE, label_size = 2.5, width = 6.5, height = 5.8, sig_calls = NULL) {
-  top$Gene <- top$Protein
   genes <- intersect(genes, top$Gene)
   run_in_tmpdir(function()
-    my_volcano_plot_proteomics(
+    make_volcano_plot(
       DE_res = top, filter_choice = filter_choice, y_axis_choice = y_axis_choice,
       l2FC_thresh = l2FC_thresh, p_thresh = p_thresh, sig_calls = sig_calls, plot_title = title,
       show_names = if (length(genes)) "all" else "none", genes_of_interest = genes,   # boxed labels, box colour = side
@@ -312,7 +311,7 @@ diverging_bar_plot <- function(deg_summary, show_labels = TRUE, num_size_pt = 12
 }
 
 # ==========================================================
-# Venn of significant proteins: same engine as venn_of_detected()
+# Venn of significant genes: same engine as venn_of_detected()
 # (contrast lists are turned into a presence/absence matrix, so every option of
 #  venn_of_detected - number size, circle-to-number ratio, ... - applies; no title/caption)
 # ==========================================================

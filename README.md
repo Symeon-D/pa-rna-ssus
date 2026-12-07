@@ -1,6 +1,6 @@
 # Pa-RNA-ssus
 
-R Shiny app for RNA-seq analysis, the sibling of Pro-teus (proteomics). It reuses the Pro-teus interface and
+R Shiny app for RNA-seq analysis, the sibling of Pro-teus (RNA-seq). It reuses the Pro-teus interface and
 adds count-based statistics.
 
 ## Workflow (tabs)
@@ -14,7 +14,7 @@ adds count-based statistics.
 4. **Differential analysis** - limma-voom, edgeR quasi-likelihood or DESeq2 (limma-trend for pre-normalised tables);
    contrasts, joint F-tests (DESeq2: likelihood-ratio test), volcano + MA plots, dispersion plot, Venn, subsets.
 5. **Heatmap**.
-6. **Pathway enrichment** - ORA (gProfiler, GeneCodis, clusterProfiler, with rrvgo simplification) and GSEA (fgsea),
+6. **Pathway enrichment** - ORA (gProfiler, GeneCodis, clusterProfiler, with rrvgo simplification) and GSEA (fgsea, clusterProfiler; filters, redundancy removal, NES, dot, Manhattan and running-score plots),
    with the genes tested in the differential analysis as background; the GSEA ranking is the engine's own statistic.
 
 The **Report** button (bottom right) downloads a Markdown file with the data, processing, engine, contrasts, package

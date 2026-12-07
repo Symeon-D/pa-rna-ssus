@@ -1,13 +1,13 @@
-#' PCA Plot for Proteomics Expression Matrices
+#' PCA Plot for RNA-seq Expression Matrices
 #'
-#' Generates a publication-ready PCA plot from a proteomics (or general
+#' Generates a publication-ready PCA plot from a RNA-seq (or general
 #' expression) matrix. The function supports feature selection based on
 #' variance, NIPALS/PPCA PCA when missing values are present, customizable color
 #' and shape aesthetics, optional ellipses per group, custom sample ordering,
 #' annotation settings, and automatic high-resolution PNG export.
 #'
 #' @param expression_matrix Numeric matrix of expression values
-#'   (rows = proteins/genes, columns = samples).
+#'   (rows = genes/genes, columns = samples).
 #' @param sample_info Data frame containing sample-level metadata. Must include:
 #'   \itemize{
 #'     \item `Sample` — sample names matching column names of the matrix
@@ -76,7 +76,7 @@ my_plot_PCA_matrix <- function(expression_matrix,
                                nipals_scale = "pareto",
                                pcana_method = "class") {
 
-  # 1. Remove proteins with all NA before variance calculation
+  # 1. Remove genes with all NA before variance calculation
   expression_matrix <- expression_matrix[rowSums(!is.na(expression_matrix)) > 0, , drop = FALSE]
   row_vars   <- matrixStats::rowVars(as.matrix(expression_matrix), na.rm = TRUE)
 

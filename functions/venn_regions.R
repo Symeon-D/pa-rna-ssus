@@ -1,7 +1,7 @@
-# Regions of a Venn diagram: every protein belongs to exactly ONE region = the exact combination of sets it is in.
+# Regions of a Venn diagram: every gene belongs to exactly ONE region = the exact combination of sets it is in.
 #   sets: named list of character vectors (names = circle titles; must be unique)
-# returns list(summary = data.frame(Region, Sets, N_sets, Count), members = named list region -> proteins,
-#              long = data.frame(Protein, Region, <one yes/no column per set>))
+# returns list(summary = data.frame(Region, Sets, N_sets, Count), members = named list region -> genes,
+#              long = data.frame(Gene, Region, <one yes/no column per set>))
 venn_regions <- function(sets) {
   nm <- names(sets); k <- length(sets)
   all_p <- unique(unlist(sets, use.names = FALSE))
@@ -25,15 +25,15 @@ venn_regions <- function(sets) {
   members <- members[summ$Region]
   long <- do.call(rbind, lapply(names(members), function(r) {
     p <- members[[r]]; if (!length(p)) return(NULL)
-    d <- data.frame(Protein = p, Region = r, stringsAsFactors = FALSE)
+    d <- data.frame(Gene = p, Region = r, stringsAsFactors = FALSE)
     for (s in nm) d[[s]] <- ifelse(mem[p, s], "yes", "no")
     d
   }))
-  if (is.null(long)) long <- data.frame(Protein = character(), Region = character())
+  if (is.null(long)) long <- data.frame(Gene = character(), Region = character())
   list(summary = summ, members = members, long = long)
 }
 
-# detected-protein sets as used by the QC Venn (a protein is detected in a group when it is present in >= thr of its samples)
+# detected-gene sets as used by the QC Venn (a gene is detected in a group when it is present in >= thr of its samples)
 detected_sets <- function(m, md, groups, thr, titles) {
   sets <- lapply(groups, function(g) {
     s <- md$Sample[md$Group == g]
@@ -54,7 +54,7 @@ venn_workbook <- function(vr, file, thr = NULL) {
     openxlsx::setColWidths(wb, name, cols = seq_len(ncol(d)), widths = "auto"); openxlsx::freezePane(wb, name, firstRow = TRUE)
   }
   add("Summary", vr$summary)
-  add("Proteins by region", vr$long)
+  add("Genes by region", vr$long)
   n <- max(lengths(vr$members), 1)
   wide <- as.data.frame(lapply(vr$members, function(p) c(p, rep(NA_character_, n - length(p)))),
                         check.names = FALSE, stringsAsFactors = FALSE)

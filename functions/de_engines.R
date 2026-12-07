@@ -1,7 +1,7 @@
 # ==========================================================
 # Differential expression engines (Phase 5): limma-voom / limma-trend (de_functions.R), edgeR quasi-likelihood, DESeq2 (Wald)
 # Every engine returns the SAME result list as run_limma_pipeline():
-#   tops (per contrast: Protein, logFC, AveExpr, t, P.Value, adj.P.Val), dt (genes x contrasts, -1/0/1), p_value, fsets,
+#   tops (per contrast: Gene, logFC, AveExpr, t, P.Value, adj.P.Val), dt (genes x contrasts, -1/0/1), p_value, fsets,
 #   single_names, ftest_names, design, contrast_matrix, test, engine, correlation, weights, rank_stats (named t per contrast)
 # Engine specific extras: disp (dispersion info for the plot), fit/cfit (limma only).
 # ==========================================================
@@ -12,7 +12,7 @@ DE_ENGINES <- c("limma-voom" = "voom", "edgeR quasi-likelihood" = "edger", "DESe
 
 # one tidy data frame per contrast from the engine specific columns
 .top_df <- function(genes, logFC, AveExpr, t, P.Value, adj.P.Val) {
-  d <- data.frame(Protein = genes, logFC = logFC, AveExpr = AveExpr, t = t, P.Value = P.Value, adj.P.Val = adj.P.Val,
+  d <- data.frame(Gene = genes, logFC = logFC, AveExpr = AveExpr, t = t, P.Value = P.Value, adj.P.Val = adj.P.Val,
                   stringsAsFactors = FALSE)
   rownames(d) <- genes
   d
@@ -39,7 +39,7 @@ DE_ENGINES <- c("limma-voom" = "voom", "edgeR quasi-likelihood" = "edger", "DESe
       lf <- vapply(cols, function(cn) tops_single[[cn]][genes, "logFC"], numeric(length(genes)))
       lf <- matrix(lf, nrow = length(genes), dimnames = list(genes, cols))
       cl <- as.data.frame(calls1[, cols, drop = FALSE]); colnames(cl) <- paste0(cols, "_call")
-      tt <- cbind(data.frame(Protein = genes, F = ft$F, P.Value = ft$P.Value, adj.P.Val = ft$adj.P.Val, check.names = FALSE),
+      tt <- cbind(data.frame(Gene = genes, F = ft$F, P.Value = ft$P.Value, adj.P.Val = ft$adj.P.Val, check.names = FALSE),
                   as.data.frame(lf), data.frame(AveExpr = tops_single[[cols[1]]][genes, "AveExpr"]), cl)
       rownames(tt) <- genes
       any_call <- rowSums(calls1[, cols, drop = FALSE] != 0) > 0
@@ -52,7 +52,7 @@ DE_ENGINES <- c("limma-voom" = "voom", "edgeR quasi-likelihood" = "edger", "DESe
   }
   single <- setdiff(order_names, names(fsets))
   list(dt = dt, tops = tops, p_value = p.value, fsets = fsets, single_names = single, ftest_names = names(fsets),
-       rank_stats = lapply(tops_single[single], function(tt) stats::setNames(tt$t, tt$Protein)))
+       rank_stats = lapply(tops_single[single], function(tt) stats::setNames(tt$t, tt$Gene)))
 }
 
 # ---------------- edgeR quasi-likelihood ----------------
@@ -124,7 +124,7 @@ run_deseq2_pipeline <- function(counts, design, contrast_matrix, test = c("eBaye
       if (inherits(sh, "error")) warn <- c(warn, paste0("Shrinkage '", shrink, "' failed for ", cn, ": ", conditionMessage(sh)))
       else lf <- sh$log2FoldChange
     }
-    native[[cn]] <- data.frame(Protein = rownames(res), baseMean = res$baseMean, log2FoldChange = lf, lfcSE = res$lfcSE,
+    native[[cn]] <- data.frame(Gene = rownames(res), baseMean = res$baseMean, log2FoldChange = lf, lfcSE = res$lfcSE,
                                pvalue = res$pvalue, padj = res$padj, stringsAsFactors = FALSE)   # the exact DESeq2 output
     n_untested[cn] <- sum(is.na(res$padj))                                 # outlier genes / independent filtering
     p <- res$pvalue; q <- res$padj; p[is.na(p)] <- 1; q[is.na(q)] <- 1       # genes DESeq2 could not test count as not significant
@@ -179,8 +179,8 @@ run_de_engine <- function(engine = c("voom", "edger", "deseq2", "trend"), y, des
 # MA plot of one contrast: logFC against the average expression, coloured by the decision (-1 / 0 / 1)
 plot_ma <- function(tt, calls, lfc = 0, title = NULL, genes = character(0), label_size = 2.5, grid_lines = FALSE) {
   if (!is.finite(lfc)) lfc <- 0
-  d <- data.frame(gene = tt$Protein, A = tt$AveExpr, M = tt$logFC,
-                  call = factor(calls[tt$Protein], levels = c(-1, 0, 1), labels = c("Down", "NS", "Up")), stringsAsFactors = FALSE)
+  d <- data.frame(gene = tt$Gene, A = tt$AveExpr, M = tt$logFC,
+                  call = factor(calls[tt$Gene], levels = c(-1, 0, 1), labels = c("Down", "NS", "Up")), stringsAsFactors = FALSE)
   p <- ggplot2::ggplot(d, ggplot2::aes(A, M, colour = call)) + ggplot2::geom_point(size = 0.8, alpha = 0.6) +
     ggplot2::scale_colour_manual(values = c(Down = "#2c7bb6", NS = "grey70", Up = "#d7191c"), drop = FALSE, name = NULL) +
     ggplot2::geom_hline(yintercept = 0, colour = "black") +

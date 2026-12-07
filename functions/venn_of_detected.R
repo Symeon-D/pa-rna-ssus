@@ -1,16 +1,16 @@
-#' Protein Detection Venn Diagram
+#' Gene Detection Venn Diagram
 #'
-#' Draws a Venn diagram of detected proteins across groups (2–7 groups) using
+#' Draws a Venn diagram of detected genes across groups (2–7 groups) using
 #' \pkg{ggVennDiagram}'s low-level API with granular text sizing and subtractive blending.
 #'
 #' @param input_matrix Numeric matrix, features x samples (log2). \code{NA}
 #'   indicates a missing/undetected value.
 #' @param sample_info Data frame with columns \code{"Sample"} and \code{"Group"}.
 #' @param threshold Minimum fraction of samples in a group that must have a
-#'   non-NA value for a protein to count as detected in that group. Default: \code{0.7}.
+#'   non-NA value for a gene to count as detected in that group. Default: \code{0.7}.
 #' @param group_colors Optional named character vector of hex colors, one per group.
 #' @param group_labels Optional display labels. Underscores replaced with spaces if \code{NULL}.
-#' @param title Plot title. Default: \code{"Protein detection overlap across groups"}.
+#' @param title Plot title. Default: \code{"Gene detection overlap across groups"}.
 #' @param subtitle Optional custom subtitle string. Default: \code{NULL}.
 #' @param font_scale Numerical factor to scale all text elements globally if individual sizes are NULL. Default: \code{1.0}.
 #' @param title_size Explicit font size for the plot title (in pt). Overrides \code{font_scale} if provided.
@@ -32,7 +32,7 @@ venn_of_detected <- function(input_matrix,
                              threshold        = 0.7,
                              group_colors     = NULL,
                              group_labels     = NULL,
-                             title            = "Protein detection overlap across groups",
+                             title            = "Gene detection overlap across groups",
                              subtitle         = NULL,
                              font_scale       = 1.0,
                              title_size       = NULL,
@@ -42,7 +42,7 @@ venn_of_detected <- function(input_matrix,
                              count_fontface   = "plain",
                              expand_limits    = 1.5,
                              fill_alpha       = 0.45,
-                             filename         = "venn_diagram_of_detected_proteins.png",
+                             filename         = "venn_diagram_of_detected_genes.png",
                              width            = 8,
                              height           = 7,
                              dpi              = 300) {
@@ -78,9 +78,9 @@ venn_of_detected <- function(input_matrix,
     fill_colors[matched] <- group_colors[matched]
   }
 
-  # ── Protein lists ─────────────────────────────────────────────────────────────
+  # ── Gene lists ─────────────────────────────────────────────────────────────
   group_samples  <- split(sample_info$Sample, sample_info$Group)
-  group_proteins <- lapply(groups, function(grp) {
+  group_genes <- lapply(groups, function(grp) {
     samps <- group_samples[[grp]]
     sub   <- input_matrix[, samps, drop = FALSE]
     rownames(sub)[rowSums(!is.na(sub)) / length(samps) >= threshold]
@@ -89,14 +89,14 @@ venn_of_detected <- function(input_matrix,
   display_names <- if (!is.null(group_labels)) group_labels else gsub("_", " ", groups)
   # internal unique names (display titles may be blank or duplicated)
   internal_names        <- paste0("G", seq_len(n_grps))
-  names(group_proteins) <- internal_names
+  names(group_genes) <- internal_names
   names(fill_colors)    <- internal_names
 
   # ── Subtitle logic & Font Sizing ─────────────────────────────────────────────
   subtitle_text <- if (!is.null(subtitle)) {
     subtitle
   } else {
-    paste0("Proteins detected in \u2265", threshold * 100, "% of samples per group")
+    paste0("Genes detected in \u2265", threshold * 100, "% of samples per group")
   }
 
   # Calculate fallback default font sizing based on font_scale and expand_limits
@@ -121,7 +121,7 @@ venn_of_detected <- function(input_matrix,
   )
 
   # ── Process Geometry via ggVennDiagram ───────────────────────────────────────
-  venn_obj  <- ggVennDiagram::Venn(group_proteins)
+  venn_obj  <- ggVennDiagram::Venn(group_genes)
   venn_data <- ggVennDiagram::process_data(venn_obj)
 
   # Subtractive multiplicative color blending

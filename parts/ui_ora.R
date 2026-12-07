@@ -33,13 +33,19 @@ ora_main_panel <- function() {
 }
 
 gsea_main_panel <- function() {
-  tabsetPanel(id = "gsea_tabs",
-    tabPanel("Result files", br(), uiOutput("gsea_files_ui"),
-             downloadButton("dl_gsea_csvs", "Download All CSVs")),
-    tabPanel("NES plot", br(), uiOutput("gsea_nes_ctl"),
-             plotOutput("gsea_nes_plot", height = "auto"), downloadButton("dl_gsea_nes", "Download PNG")),
-    tabPanel("Compare contrasts", br(), uiOutput("gsea_cmp_ctl"),
-             plotOutput("gsea_cmp_plot", height = "auto"), downloadButton("dl_gsea_cmp", "Download PNG")))
+  tagList(
+    uiOutput("gsea_bar"),
+    tabsetPanel(id = "gsea_tabs",
+      tabPanel("Result files", br(), uiOutput("gsea_files_ui"),
+               downloadButton("dl_gsea_csvs", "Download All CSVs")),
+      tabPanel("NES plot", br(), uiOutput("gsea_nes_ctl"),
+               plotOutput("gsea_nes_plot", height = "auto"), downloadButton("dl_gsea_nes", "Download PNG")),
+      tabPanel("Dot plot", br(), uiOutput("gsea_cmp_ctl"),
+               plotOutput("gsea_cmp_plot", height = "auto"), downloadButton("dl_gsea_cmp", "Download PNG")),
+      tabPanel("Manhattan plot", br(), uiOutput("gsea_man_ctl"),
+               plotOutput("gsea_man_plot", height = "520px"), downloadButton("dl_gsea_man", "Download PNG")),
+      tabPanel("Running score", br(), uiOutput("gsea_rs_ctl"),
+               plotOutput("gsea_rs_plot", height = "640px"), downloadButton("dl_gsea_rs", "Download PNG"))))
 }
 
 tab_ora <- function() {
@@ -87,7 +93,8 @@ tab_ora <- function() {
       # ---------------- GSEA settings ----------------
       conditionalPanel(has("gsea"),
         hr(), h4("GSEA"),
-        helpText("Ranks genes by the test statistic of each contrast (fgsea): moderated t (limma), signed sqrt(F) (edgeR) or Wald statistic (DESeq2). GO gene sets come from the organism database."),
+        helpText("Ranks genes by the test statistic of each contrast: moderated t (limma), signed sqrt(F) (edgeR) or Wald statistic (DESeq2). GO gene sets come from the organism database."),
+        checkboxGroupInput("gsea_methods", "Methods", GSEA_METHODS, selected = "fgsea"),
         uiOutput("gsea_contrasts_ui"),
         checkboxGroupInput("gsea_ont", "Ontologies", c("GO:BP" = "BP", "GO:MF" = "MF", "GO:CC" = "CC"),
                            selected = "BP", inline = TRUE),

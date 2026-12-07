@@ -1,10 +1,10 @@
-#' Create a Volcano Plot for Proteomics Differential Expression Results
+#' Create a Volcano Plot for RNA-seq Differential Expression Results
 #'
-#' This function generates a publication-ready volcano plot from proteomics
+#' This function generates a publication-ready volcano plot from RNA-seq
 #' differential expression results (typically from limma). It classifies
-#' proteins into up-regulated, down-regulated, low-regulation, or non-significant
+#' genes into up-regulated, down-regulated, low-regulation, or non-significant
 #' groups, applies fold-change and significance thresholds, labels selected
-#' proteins, and saves the resulting plot as a PNG file.
+#' genes, and saves the resulting plot as a PNG file.
 #'
 #' @param DE_res A data frame containing differential expression results.
 #'   Must include columns: `logFC`, a p-value column (e.g. `P.Value` or
@@ -34,10 +34,10 @@
 #' @details
 #' The function:
 #' \enumerate{
-#'   \item Categorizes proteins based on fold change and significance.
+#'   \item Categorizes genes based on fold change and significance.
 #'   \item Computes \eqn{-\log_{10}(p)} for the y-axis.
 #'   \item Draws significance and fold-change threshold lines.
-#'   \item Labels proteins according to `show_names` and `which_genes`.
+#'   \item Labels genes according to `show_names` and `which_genes`.
 #'   \item Saves a high-resolution PNG to disk.
 #' }
 #'
@@ -50,15 +50,15 @@
 #'
 #' @examples
 #' # Basic usage
-#' # v <- my_volcano_plot_proteomics(DE_res)
+#' # v <- make_volcano_plot(DE_res)
 #'
 #' # Label top 10 upregulated genes
-#' # v <- my_volcano_plot_proteomics(DE_res, show_names = 10, which_genes = "up")
+#' # v <- make_volcano_plot(DE_res, show_names = 10, which_genes = "up")
 #'
 #' @import ggplot2
 #'
 #' @export
-my_volcano_plot_proteomics <- function(
+make_volcano_plot <- function(
     DE_res,
     genes_of_interest = c(),
     filter_choice = "adj.P.Val",
@@ -88,16 +88,16 @@ my_volcano_plot_proteomics <- function(
     non_sig_rows <- which(DE_res[[filter_choice]] >= p_thresh)
 
     if (length(sig_rows) > 0 && length(non_sig_rows) > 0) {
-      # Transition boundary: Find the non-sig protein closest to p_thresh
+      # Transition boundary: Find the non-sig gene closest to p_thresh
       first_nonsig_idx <- non_sig_rows[which.min(DE_res[[filter_choice]][non_sig_rows])]
       y_intercept_val  <- -log10(DE_res[[y_axis_choice]][first_nonsig_idx])
     } else if (length(sig_rows) == 0) {
-      # ZERO significant proteins: Place intercept above the top-ranked protein
+      # ZERO significant genes: Place intercept above the top-ranked gene
       # or default to -log10(p_thresh) if p_value max is lower
       max_y_data      <- max(DE_res$y_value, na.rm = TRUE)
       y_intercept_val <- max(max_y_data + 0.1, -log10(p_thresh))
     } else {
-      # ALL proteins are significant
+      # ALL genes are significant
       y_intercept_val <- -log10(p_thresh)
     }
   }

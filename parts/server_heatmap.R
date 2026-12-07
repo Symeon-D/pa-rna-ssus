@@ -79,7 +79,7 @@
     cs <- hm_samples()
     mat <- hm_expr()[, cs, drop = FALSE]
     if (identical(input$hm_source, "subset")) {
-      sel <- intersect(hm_selected_proteins(), rownames(mat))
+      sel <- intersect(hm_selected_genes(), rownames(mat))
       validate(need(length(sel) > 1, "Select gene set(s) with at least 2 genes (or switch to 'All genes')."))
       mat <- mat[sel, , drop = FALSE]
     } else if (identical(input$hm_source, "genes")) {
@@ -99,7 +99,7 @@
     win <- input$hm_win
     win_w <- (win$w %||% 1100) / 96 * 25.4
     win_h <- (win$h %||% 620) / 96 * 25.4
-    res <- my_proteomics_heat_map_build(
+    res <- heat_map_build(
       input_object = mat, sample_metadata = md,
       top_n = {
         tnv <- suppressWarnings(as.numeric(tn))
@@ -132,7 +132,7 @@
       circ_opts = list(cluster = isTRUE(input$cluster_rows), dist = input$dist_param, linkage = input$hclust_param,
                        gap = input$circ_gap %||% 8, start = input$circ_start %||% 180))
     if (res$dropped > 0)
-      showNotification(sprintf("K-means: %d protein(s) with missing / non-finite values were left out.", res$dropped),
+      showNotification(sprintf("K-means: %d gene(s) with missing / non-finite values were left out.", res$dropped),
                        type = "warning", duration = 8)
     res
   })
@@ -151,7 +151,7 @@
     selectizeInput("hm_sets", "Gene set(s)", multiple = TRUE, choices = ch, selected = sel,
                    options = list(placeholder = "used when 'selected subset(s)' is chosen"))
   })
-  hm_selected_proteins <- reactive(unique(unlist(hm_subset_choices()[input$hm_sets])))
+  hm_selected_genes <- reactive(unique(unlist(hm_subset_choices()[input$hm_sets])))
 
   # draw_heatmap() returns the HeatmapList: renderPlot would print() it and redraw the whole
   # figure, wiping the group-name headers. invisible() prevents that.
@@ -287,10 +287,10 @@ hm_expr <- reactive({
   ce <- tryCatch(corrected_expr(), error = function(e) NULL)
   if (!is.null(ce)) ce else final_expr()
 })
-# specific proteins: significant proteins of ALL ordinary contrasts, largest |t| first
+# specific genes: significant genes of ALL ordinary contrasts, largest |t| first
 hm_lists <- reactive(ordered_lists(de_res()$single_names))
 hi <- picker_inputs(hm_lists)
-hm_picker <- protein_picker_server("pp_hm", sig = hi$sig, all = hi$all)
+hm_picker <- gene_picker_server("pp_hm", sig = hi$sig, all = hi$all)
 hm_genes <- hm_picker$selected
 
 # ---- label fonts: the boxes show the auto-fitted size; typing a size switches to manual, "auto-fit" goes back ----
