@@ -35,11 +35,3 @@ GENCODE gtf (comprehensive annotation, CHR: `gencode.v<release>.annotation.gtf.g
 source("functions/read_salmon.R")
 build_gencode_annotation("path/to/gencode.vM39.annotation.gtf.gz", "mouse", "M39")
 ```
-
-## Tests
-```r
-testthat::test_dir("tests/testthat")
-```
-
-## Deployment (Posit Connect Cloud)
-Run `source("make_manifest.R")` after any dependency change (lists packages through `deps.R`), then commit `manifest.json`.
