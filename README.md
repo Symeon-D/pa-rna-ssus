@@ -8,8 +8,8 @@ adds count-based statistics.
    with `quant.sf`; tximport; genes annotated from a GENCODE release that is downloaded once and cached; the Salmon QC files
    feed the mapping-rate / fragment-length plots) or a pre-normalised table. Organisms: human, mouse, rat, C. elegans.
    Expression columns are matched to the sample sheet automatically (generic rules).
-2. **QC, filter & normalize** - count QC plots, PCA on the top N variable genes (default 500), outlier detection (VST, PCA,
-   robust Mahalanobis distance with `rrcov::CovMcd`, chi-square cut-off), `filterByExpr`; TMM, RLE, upper quartile, median-of-ratios, VST, rlog.
+2. **QC, filter & normalize** - count QC plots, PCA, outlier detection (VST, PCA,
+   robust Mahalanobis distance, chi-square cut-off), `filterByExpr`; TMM, RLE, upper quartile, median-of-ratios, VST, rlog.
 3. **Batch & SVA** - sva / svaseq, RUVg / RUVs / RUVr, batch-effect check with limma or ComBat-seq.
 4. **Differential analysis** - limma-voom, edgeR quasi-likelihood or DESeq2 (limma-trend for pre-normalised tables);
    contrasts, joint F-tests (DESeq2: likelihood-ratio test), volcano + MA plots, dispersion plot, Venn, subsets.
