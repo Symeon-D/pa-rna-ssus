@@ -87,12 +87,10 @@ output$sva_protect_ui <- renderUI({
 })
 output$sva_engine_ui <- renderUI({
   app_gen()
-  ruv <- if (ruv_available()) c("RUVg (negative-control genes)" = "ruvg", "RUVs (replicate groups)" = "ruvs", "RUVr (residuals)" = "ruvr") else NULL
-  ch <- if (count_mode()) c("svaseq (counts)" = "svaseq", "sva (normalized log values)" = "sva", ruv)
+  ch <- if (count_mode()) c("svaseq (counts)" = "svaseq", "sva (normalized log values)" = "sva",
+                            "RUVg (negative-control genes)" = "ruvg", "RUVs (replicate groups)" = "ruvs", "RUVr (residuals)" = "ruvr")
         else c("sva (log values)" = "sva")
-  tagList(
-    selectInput("sva_engine", "Method", ch, width = "100%"),
-    if (count_mode() && is.null(ruv)) helpText("RUVg / RUVs / RUVr are only available in the local installation (RUVSeq is not installed here)."))
+  selectInput("sva_engine", "Method", ch, width = "100%")
 })
 output$sva_run_ui <- renderUI({
   if (sva_complete()) actionButton("sva_run", "Run SVA", icon = icon("play"), class = "btn-primary")

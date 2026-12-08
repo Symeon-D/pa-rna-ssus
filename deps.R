@@ -14,7 +14,7 @@ if (FALSE) {
   library(stringr); library(httr); library(openxlsx); library(gprofiler2)
   library(ggVennDiagram); library(ggvenn); library(jsonlite)
   library(rrcov); library(rrcovNA); library(MASS)
-  library(pcaMethods); library(tximport); library(DESeq2); library(edgeR); library(SummarizedExperiment); library(S4Vectors); library(ashr)
+  library(pcaMethods); library(tximport); library(DESeq2); library(edgeR); library(RUVSeq); library(SummarizedExperiment); library(S4Vectors); library(ashr)
   library(clusterProfiler); library(rrvgo); library(fgsea); library(GO.db); library(GOSemSim)
 
   # --- species databases (loaded dynamically by organism choice) ---
