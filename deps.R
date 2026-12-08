@@ -22,5 +22,5 @@ if (FALSE) {
   library(org.Hs.eg.db); library(org.Mm.eg.db); library(org.Rn.eg.db); library(org.Ce.eg.db)
 
   # --- ADD HERE anything scan_deps.R reports as missing, e.g.: ---
-  library(AnnotationDbi); library(curl); library(rlang)
+  library(AnnotationDbi); library(curl); library(rlang); library(BiocParallel)
 }

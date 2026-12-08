@@ -42,6 +42,10 @@ A method skips every source it does not offer (the sidebar and the log say so). 
 GeneCodis and WebGestalt differ by organism (`GENECODIS_ORG_DBS`, `WEBGESTALT_ORG_SRC`: HPO, OMIM, disease and drug sets are human only). Enrichr and Reactome have no custom background,
 PANTHER takes the background only when it is short, STRING maps the genes first (one call per second; slow for thousands of genes).
 
+## Deployment (Posit Connect Cloud)
+Regenerate `manifest.json` with `source("make_manifest.R")` after changing packages or adding / editing files (it records every file with its checksum, so run it last, right before the commit),
+commit, and redeploy from GitHub. `make_manifest.R` also checks that every package the code uses is in the manifest. Packages that are only loaded by name at run time go into `deps.R`.
+
 ## Gene annotation for Salmon (GENCODE)
 Transcript-to-gene tables are bundled in `data/annotation/gencode_<organism>_<release>.tsv.gz` (about 1 MB each; nothing is downloaded by the app).
 The app picks the release that annotates most of your reads ("auto") or the one you choose. To add a release, make the table once from its

@@ -1,5 +1,9 @@
 # Changelog
 
+## Deployment (ported from Pro-teus f971e89)
+- `make_manifest.R` now checks every package the code uses (read from the code: `library` / `require` / `requireNamespace` / `pkg::fun`, plus the species databases) against
+  `manifest.json`, instead of a fixed list that did not know `msigdbr`; `deps.R` also lists `BiocParallel`. The manifest records every file with its checksum, so it must be regenerated last, right before the commit.
+
 ## More enrichment methods and gene-set sources (ported from Pro-teus commit 3303e7c; not yet run in R)
 - **ORA, eight methods = the eight tools of Flame:** g:Profiler, GeneCodis, clusterProfiler plus **Enrichr**, **STRING**, **PANTHER**, **WebGestalt** and **Reactome**, all native
   (they do not need Flame). Every method writes the same result table, so quick view, multi-cluster plot, rrvgo and the downloads work for all of them.
