@@ -1,6 +1,6 @@
 # Pa-RNA-ssus
 
-R Shiny app for RNA-seq analysis, the sibling of Pro-teus (RNA-seq). It reuses the Pro-teus interface and
+R Shiny app for RNA-seq analysis, the sibling of Pro-teus. It reuses the Pro-teus interface and
 adds count-based statistics.
 
 ## Workflow (tabs)
