@@ -20,7 +20,7 @@ cat("\nPackages in manifest:", length(src), "\n"); print(table(src))
 
 need <- c("ComplexHeatmap","limma","edgeR","DESeq2","tximport","sva","RUVSeq","rrcov","clusterProfiler","rrvgo","fgsea",
           "GO.db","GOSemSim","org.Hs.eg.db","org.Mm.eg.db","org.Rn.eg.db","org.Ce.eg.db",
-          "callr","DT","colourpicker","shinyWidgets","pdftools","gprofiler2","circlize")
+          "callr","DT","colourpicker","shinyWidgets","pdftools","gprofiler2","circlize","msigdbr")
 miss <- setdiff(need, names(m$packages))
 if (length(miss)) stop("MISSING from manifest.json: ", paste(miss, collapse = ", "),
                        "\n  -> add library() lines to deps.R, install them locally, re-run.") else

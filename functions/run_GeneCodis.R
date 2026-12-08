@@ -52,8 +52,10 @@ run_Gene_Codis <- function(PART_results = NULL,
     library(rlang)
   })
 
-  ont <- gsub(":", "_", ont)
-  if (verbose) message("Using Ontologies: ", paste(ont, collapse = ", "))
+  # source key of the app ("GO:BP", "KEGG", "REAC", "HP", ...) -> GeneCodis database (GENECODIS_DB, ora_engines.R);
+  # a GeneCodis name ("GO_BP", "Reactome", ...) passes through
+  ont <- ifelse(ont %in% names(GENECODIS_DB), unname(GENECODIS_DB[ont]), gsub(":", "_", ont))
+  if (verbose) message("Using GeneCodis database: ", paste(ont, collapse = ", "))
 
   # --- Validate and resolve background ---------------------------------------
   # background can be: NULL, character vector, or matrix/data.frame (uses rownames)

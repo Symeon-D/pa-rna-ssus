@@ -319,6 +319,17 @@ GO_plot_wrapper <- function(GO_df,
   # ---------------- Plotting Section ----------------------------------------
   # (Copied from your pasted function with only the surrounding function wrapper added)
 
+  # my_custom_gpro_dotplot() (functions/my_custom_gpro_dotplot.R) returns the plot only and does not cut the table:
+  # the most significant top_n terms are kept here and the figure height follows the wrapped term labels.
+  # (ball_size_boost, color_low, color_high and lolipop_linewidth belong to an older version of the plot and are not used any more.)
+  dotplot_and_height <- function(d, sub_cluster, multi) {
+    d <- d[order(-d$`-log10(padj)`), , drop = FALSE]
+    if (!multi && !is.null(top_n)) d <- utils::head(d, top_n)
+    plt <- my_custom_gpro_dotplot(d, ont, top_n, term_size_legend, sub_cluster, lolipop = lolipop && !multi, multi_cluster = multi)
+    n_lines <- sum(stringr::str_count(stringr::str_wrap(unique(as.character(d$term_name)), width = 60), "\n") + 1)
+    list(plot = plt, height = n_lines * 0.3 + 2)
+  }
+
   # filter and order
   GO_top_cluster <- GO_df
   ont_clean <- gsub(":", "_", ont)
@@ -327,17 +338,7 @@ GO_plot_wrapper <- function(GO_df,
     # MULTI CLUSTER plot
     if (multi_cluster) {
       GO_top_cluster <- GO_top_cluster[order(GO_top_cluster$term_id, -GO_top_cluster$`-log10(padj)`), ]
-      res_multi  <- my_custom_gpro_dotplot(GO_top_cluster,
-                                          ont,
-                                          top_n,
-                                          term_size_legend,
-                                          sub_cluster = NULL,
-                                          lolipop = FALSE,
-                                          multi_cluster = TRUE,
-                                          ball_size_boost = ball_size_boost,
-                                          color_low = color_low,
-                                          color_high = color_high,
-                                          lolipop_linewidth = lolipop_linewidth)
+      res_multi  <- dotplot_and_height(GO_top_cluster, NULL, TRUE)
       plt_multi  <- res_multi$plot
 
       avg_term_length <- mean(nchar(as.character(unique(GO_top_cluster$term_id))))
@@ -357,17 +358,7 @@ GO_plot_wrapper <- function(GO_df,
       if (nrow(cluster_data) == 0) next
 
       cluster_data <- cluster_data[order(cluster_data$term_id, -cluster_data$`-log10(padj)`), ]
-      res_cl  <- my_custom_gpro_dotplot( GO_clusters = cluster_data,
-                                         ont = ont,
-                                         top_n = top_n,
-                                         term_size_legend = term_size_legend,
-                                         sub_cluster = cl,
-                                         lolipop = lolipop,
-                                         multi_cluster = FALSE,
-                                         ball_size_boost = ball_size_boost,
-                                         color_low = color_low,
-                                         color_high = color_high,
-                                         lolipop_linewidth = lolipop_linewidth)
+      res_cl  <- dotplot_and_height(cluster_data, cl, FALSE)
       plt_cl  <- res_cl$plot
 
       #width <- ifelse(is.null(custom_width), 6 + length(unique(cluster_data$group_name)) * 0.6, custom_width)

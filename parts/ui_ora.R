@@ -54,10 +54,10 @@ gsea_main_panel <- function() {
 
 tab_ora <- function() {
   has <- function(m) sprintf("input.enrich_modules && input.enrich_modules.indexOf('%s') > -1", m)
-  tabPanel("6. Pathway enrichment", tags$script(HTML(ORA_JS)), sidebarLayout(
+  tabPanel("6. Pathway enrichment", tags$script(HTML(ORA_JS)), tags$script(HTML(FLAME_JS)), sidebarLayout(
     sidebarPanel(width = 4, style = "max-height: 90vh; overflow-y: auto;",
       uiOutput("ora_avail"),
-      checkboxGroupInput("enrich_modules", "Analysis", c("ORA" = "ora", "GSEA" = "gsea"),
+      checkboxGroupInput("enrich_modules", "Analysis", c("ORA" = "ora", "GSEA" = "gsea", "Flame (web tool)" = "flame"),
                          selected = "ora", inline = TRUE),
       selectInput("ora_org", "Organism (follows the Data tab)", orgdb_choices(), selected = "org.Mm.eg.db"),
       uiOutput("ora_idtype_ui"),
@@ -70,10 +70,12 @@ tab_ora <- function() {
                      selected = "all"),
         uiOutput("ora_bg_note"),
         h5("Methods"),
-        checkboxGroupInput("ora_method", NULL, c("gprofiler", "genecodis", "clusterprofiler"),
-                           selected = "gprofiler", inline = TRUE),
-        checkboxGroupInput("ora_ont", "Ontologies", c("GO:BP", "GO:MF", "GO:CC"),
-                           selected = "GO:BP", inline = TRUE),
+        checkboxGroupInput("ora_method", NULL, ORA_METHOD_CHOICES, selected = "gprofiler", inline = TRUE),
+        selectizeInput("ora_ont", "Annotation sources", choices = source_choices(), selected = "GO:BP", multiple = TRUE),
+        conditionalPanel("input.ora_ont && input.ora_ont.indexOf('CUSTOM') > -1",
+          fileInput("ora_gmt", "Your gene sets (GMT file)", accept = c(".gmt", ".txt")),
+          helpText("Tab separated: name, description, genes. The genes must be written like the gene names of the app.")),
+        uiOutput("ora_src_note"),
         conditionalPanel("input.ora_method && input.ora_method.indexOf('gprofiler') > -1",
           checkboxGroupInput("ora_corr", "Correction (g:Profiler)", c("gSCS", "fdr", "bonferroni"),
                              selected = "gSCS", inline = TRUE)),
@@ -87,10 +89,10 @@ tab_ora <- function() {
           column(4, numericInput("ora_max_ts", "Max term size", NA, min = 1))),
         helpText("Blank = no limit."),
         numericInput("ora_top_n", "Top N terms (blank = all)", NA),
-        checkboxInput("ora_simplify", "Simplify with rrvgo", FALSE),
+        checkboxInput("ora_simplify", "Simplify with rrvgo (GO sources)", FALSE),
         conditionalPanel("input.ora_simplify",
           numericInput("ora_rrvgo", "rrvgo threshold", 0.7, min = 0, max = 1, step = 0.05)),
-        checkboxInput("ora_cp_simplify", "simplify with clusterProfiler::simplify", FALSE),
+        checkboxInput("ora_cp_simplify", "simplify with clusterProfiler::simplify (GO sources)", FALSE),
         conditionalPanel("input.ora_cp_simplify",
           numericInput("ora_cp_cutoff", "simplify cutoff", 0.7, min = 0, max = 1, step = 0.05)),
         actionButton("run_ora", "Run ORA", class = "btn-success")),
@@ -100,14 +102,19 @@ tab_ora <- function() {
         helpText("Ranks genes by the test statistic of each contrast: moderated t (limma), signed sqrt(F) (edgeR) or Wald statistic (DESeq2). GO gene sets come from the organism database."),
         checkboxGroupInput("gsea_methods", "Methods", GSEA_METHODS, selected = "fgsea"),
         uiOutput("gsea_contrasts_ui"),
-        checkboxGroupInput("gsea_ont", "Ontologies", c("GO:BP" = "BP", "GO:MF" = "MF", "GO:CC" = "CC"),
-                           selected = "BP", inline = TRUE),
+        selectizeInput("gsea_ont", "Gene-set sources", choices = gsea_source_choices(), selected = "BP", multiple = TRUE),
+        conditionalPanel("input.gsea_ont && input.gsea_ont.indexOf('CUSTOM') > -1",
+          fileInput("gsea_gmt", "Your gene sets (GMT file)", accept = c(".gmt", ".txt")),
+          helpText("Tab separated: name, description, genes. The genes must be written like the gene names of the app.")),
+        helpText("MSigDB sets come from the msigdbr package (human and mouse natively, other species through orthologs); redundancy removal by rrvgo / simplify applies to GO only, the Jaccard filter to every source."),
         fluidRow(
           column(4, numericInput("gsea_min", "Min size", 10, min = 1)),
           column(4, numericInput("gsea_max", "Max size", 500, min = 1)),
           column(4, numericInput("gsea_nperm", "Permutations", 10000, min = 100, step = 1000))),
         numericInput("gsea_padj", "Keep padj <= (blank = keep all)", 0.05, min = 0, max = 1, step = 0.01),
-        actionButton("run_gsea", "Run GSEA", class = "btn-success"))
+        actionButton("run_gsea", "Run GSEA", class = "btn-success")),
+      # ---------------- Flame (external web tool) ----------------
+      conditionalPanel(has("flame"), flame_sidebar())
     ),
     mainPanel(uiOutput("enrich_tabs"))
   ))

@@ -1,5 +1,29 @@
 # Changelog
 
+## More enrichment methods and gene-set sources (ported from Pro-teus commit 3303e7c; not yet run in R)
+- **ORA, eight methods = the eight tools of Flame:** g:Profiler, GeneCodis, clusterProfiler plus **Enrichr**, **STRING**, **PANTHER**, **WebGestalt** and **Reactome**, all native
+  (they do not need Flame). Every method writes the same result table, so quick view, multi-cluster plot, rrvgo and the downloads work for all of them.
+- **Annotation sources instead of three ontologies**, per method as the services offer them: every method runs only the sources it has, the others are skipped and the sidebar says which.
+  clusterProfiler reads every MSigDB collection (`msigdbr`) and your own GMT file; rrvgo / clusterProfiler simplification apply to GO sources only.
+  GeneCodis and WebGestalt follow their per-organism database lists.
+- **GSEA on the same collections:** fgsea and clusterProfiler GSEA run on GO, any MSigDB collection or a GMT file (several at once); Jaccard redundancy removal works for every source,
+  rrvgo / simplify for GO; the running-score plot reads the sets of the chosen source.
+- **Fix: the ORA pipeline saved no PNG plots** (`GO_plot_wrapper()` called an older version of `my_custom_gpro_dotplot()`); it now calls the current one, keeps the top N terms itself
+  and sets the figure height from the wrapped term labels.
+- Flame module: `FLAME_SOURCES` refreshed (snapshot of Flame 3.0, 2026-12-08).
+- New files: `functions/genesets.R` (source registry, MSigDB / GMT loaders), `functions/ora_engines.R` (engines, web clients, method table). New package: `msigdbr`
+  (`manifest.json` must be regenerated). Differences from Pro-teus: no UniProt id type, user agent `Pa-RNA-ssus`. The live tests listed in the Pro-teus changelog were run there, not here.
+
+## Flame connection (ported from Pro-teus; not yet run in R)
+- **Flame module** (tab 6, tick *Flame (web tool)*): sends gene sets (up / down, Venn regions, heatmap clusters, custom sets) and the ranked lists of the
+  contrasts (limma moderated t, edgeR signed sqrt(F), DESeq2 Wald) to a new workspace on <https://flame-enrich.org> through its REST API, optionally starts
+  the chosen tools (g:Profiler, clusterProfiler, Enrichr, WebGestalt, PANTHER, GeneCodis, STRING, Reactome; GSEA through clusterProfiler) and opens the workspace
+  in a new tab. The genes tested in the differential analysis can go along as background. Gene ids (SYMBOL / ENSEMBL / ENTREZ) map to the Flame id formats.
+  The *Flame* tab shows the lists sent, the workspace link and the state of the runs (polled until they finish); tools Flame cannot run (organism, list size) are reported there.
+- No token needed. `FLAME_SERVER` points to a self-hosted Flame. New files: `functions/flame.R`, `parts/server_flame.R`, `parts/ui_flame.R`.
+- `gsea_rankings()` (`parts/server_gsea.R`) is now shared by GSEA and Flame (the ranking code moved out of the *Run GSEA* handler, behaviour unchanged).
+- Differences from Pro-teus: gene ids instead of UniProt (no UniProt id type), background list named "tested genes".
+
 - Mouse GENCODE M39 annotation added (from the chr_patch_hapl_scaff gff3): it covers 100% of the reads and all 480,180 transcripts of the first Salmon sample. The builder reads gtf and gff3.
 - Fix: running both SV estimators failed when one found no SV (`cbind(NULL, data.frame)`); engine help text under the engine selector removed.
 ## Revision after first use (unreleased, not yet run)

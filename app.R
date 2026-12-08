@@ -125,7 +125,7 @@ server <- function(input, output, session) {
     output[[i]] <- renderUI({ app_gen(); RT[[i]]$body })
   })
   for (f in c("server_jobs.R", "server_data.R", "server_norm.R", "server_sva.R",
-              "server_de.R", "server_heatmap.R", "server_ora.R", "server_gsea.R", "server_reset.R"))
+              "server_de.R", "server_heatmap.R", "server_ora.R", "server_gsea.R", "server_flame.R", "server_reset.R"))
     source(file.path("parts", f), local = TRUE)
 }
 

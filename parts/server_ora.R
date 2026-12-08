@@ -2,13 +2,40 @@
 # packages needed by the chosen methods
 ora_missing <- reactive({
   need <- c("callr", "stringr", "httr")
-  if ("gprofiler" %in% input$ora_method) need <- c(need, "gprofiler2", "openxlsx", "dplyr")
-  if ("genecodis" %in% input$ora_method) need <- c(need, "jsonlite")
-  if ("clusterprofiler" %in% input$ora_method) need <- c(need, "clusterProfiler", input$ora_org)
+  m <- input$ora_method %||% character(0); src <- input$ora_ont %||% character(0)
+  if ("gprofiler" %in% m) need <- c(need, "gprofiler2", "openxlsx", "dplyr")
+  if ("genecodis" %in% m) need <- c(need, "jsonlite")
+  if (any(m %in% c("enrichr", "string", "panther", "webgestalt", "reactome"))) need <- c(need, "jsonlite")
+  if ("enrichr" %in% m && !identical(ora_id_type(), "SYMBOL")) need <- c(need, input$ora_org)   # ids -> symbols
+  if ("reactome" %in% m && !identical(input$ora_org, "org.Hs.eg.db") && !(ora_id_type() %in% c("ENTREZ", "ENTREZID")))
+    need <- c(need, input$ora_org)   # other species than human: ids -> Entrez ids
+  if ("clusterprofiler" %in% m) need <- c(need, "clusterProfiler", input$ora_org)
+  if ("clusterprofiler" %in% m && any(src %in% names(MSIGDB_SOURCES))) need <- c(need, "msigdbr")
+  if ("clusterprofiler" %in% m && any(src %in% GO_SOURCES)) need <- c(need, input$ora_org, "GO.db")
   if (isTRUE(input$ora_simplify)) need <- c(need, "rrvgo", input$ora_org)
   if (isTRUE(input$ora_cp_simplify)) need <- c(need, "clusterProfiler")
   need <- unique(need)
   need[!vapply(need, requireNamespace, logical(1), quietly = TRUE)]
+})
+# which method / source combinations are skipped, and how the background is treated
+output$ora_src_note <- renderUI({
+  m <- input$ora_method %||% character(0); src <- input$ora_ont %||% character(0)
+  if (!length(m) || !length(src)) return(NULL)
+  taxid <- tryCatch(orgdb_info(input$ora_org)$taxid, error = function(e) NULL)
+  skip <- Filter(Negate(is.null), lapply(m, function(k) {
+    bad <- src[!vapply(src, function(s) ora_supports(k, s, taxid), NA)]
+    if (length(bad)) paste0(ORA_METHODS[[k]]$label, ": ", paste(source_label(bad), collapse = ", "))
+  }))
+  bgn <- NULL
+  if (identical(input$ora_bg, "all")) {
+    if ("enrichr" %in% m) bgn <- c(bgn, "Enrichr always tests against the genes of its own library (no custom background).")
+    if ("panther" %in% m) bgn <- c(bgn, "PANTHER takes the background only when it is short (about 700 genes); otherwise its whole-genome reference is used.")
+    if ("string" %in% m && !is.null(input$ora_bg)) bgn <- c(bgn, "STRING maps every gene to its own identifiers first (slow for thousands of genes).")
+    if ("reactome" %in% m) bgn <- c(bgn, "Reactome has no custom background: it tests against every entity it has for the species (human: curated pathways; other species: inferred ones).")
+  }
+  tagList(
+    if (length(skip)) helpText(strong("Skipped (the method has no such source, or not for this organism): "), paste(unlist(skip), collapse = "; ")),
+    lapply(bgn, helpText))
 })
 output$ora_avail <- renderUI({
   miss <- ora_missing()
@@ -65,7 +92,10 @@ observeEvent(input$run_ora, {
     return(showNotification(paste("Missing packages:", paste(ora_missing(), collapse = ", ")), type = "error"))
   if (!length(s)) return(showNotification("Select at least one gene set.", type = "error"))
   if (!length(input$ora_method) || !length(input$ora_ont))
-    return(showNotification("Choose at least one method and one ontology.", type = "error"))
+    return(showNotification("Choose at least one method and one annotation source.", type = "error"))
+  gmt <- if (!is.null(input$ora_gmt)) input$ora_gmt$datapath else NULL
+  if ("CUSTOM" %in% input$ora_ont && is.null(gmt))
+    return(showNotification("Upload a GMT file for 'Your own gene sets'.", type = "error"))
   nn <- function(x) if (is.null(x) || is.na(x)) NULL else x
   out <- file.path(session_tmp, paste0("ORA_", format(Sys.time(), "%Y%m%d_%H%M%S")))
   bg <- if (identical(input$ora_bg, "all")) ora_bg_genes() else NULL
@@ -82,7 +112,7 @@ observeEvent(input$run_ora, {
          organism = input$ora_org, keyType = id_keytype(idt),
          rrvgo_threshold = input$ora_rrvgo %||% 0.7, save_df = TRUE,
          show_cluster_label = TRUE,
-         cp_correction_method = input$ora_cp_corr %||% "BH"),
+         cp_correction_method = input$ora_cp_corr %||% "BH", gmt_file = gmt),
     on_done = function(res) {
       ora_sets_run(run_names)
       if (dir.exists(out)) addResourcePath(paste0("orares_", session$token), out)
@@ -102,6 +132,9 @@ res_url <- function(rel) {
   paste0("orares_", session$token, "/", paste(vapply(comps, utils::URLencode, "", reserved = TRUE), collapse = "/"))
 }
 ont_of <- function(folder) sub("_", ":", folder)
+# drop-down choices: the value stays the folder name, the label is the method / source name
+ora_tool_choices <- function(x) { x <- unique(x); setNames(x, vapply(x, function(k) if (k %in% names(ORA_METHODS)) ORA_METHODS[[k]]$label else k, "")) }
+ora_ont_choices <- function(x) { x <- unique(x); setNames(x, source_label(ont_of(x))) }
 
 ora_files <- reactive({
   d <- ora_dir(); req(d, dir.exists(d))
@@ -235,8 +268,8 @@ output$ora_quick_ui <- renderUI({
   tagList(
     fluidRow(
       column(3, selectInput("qv_set", "Gene set", sets, selected = if (length(with_res)) with_res[1] else sets[1])),
-      column(3, selectInput("qv_tool", "Method", unique(idx$tool))),
-      column(3, selectInput("qv_ont", "Ontology", unique(idx$ont))),
+      column(3, selectInput("qv_tool", "Method", ora_tool_choices(idx$tool))),
+      column(3, selectInput("qv_ont", "Source", ora_ont_choices(idx$ont))),
       column(3, numericInput("ora_quick_n", "Pathways shown", 20, min = 1, step = 1))),
     fluidRow(
       column(4, radioButtons("ora_quick_x", "Lollipop x-axis", c("-log10(padj)" = "padj", "Fold enrichment" = "fold"), inline = TRUE)),
@@ -285,8 +318,8 @@ output$ora_mc_ui <- renderUI({
   idx <- ora_index(); idx <- idx[idx$main, ]
   validate(need(!is.null(ora_dir()) && nrow(idx) > 0, "Run an enrichment first."))
   fluidRow(
-    column(2, selectInput("mc_tool", "Method", unique(idx$tool))),
-    column(2, selectInput("mc_ont", "Ontology", unique(idx$ont))),
+    column(2, selectInput("mc_tool", "Method", ora_tool_choices(idx$tool))),
+    column(2, selectInput("mc_ont", "Source", ora_ont_choices(idx$ont))),
     column(2, numericInput("mc_top", "Top terms per cluster", 10, min = 1)),
     column(3, radioButtons("mc_size", "Dot size", c("Gene ratio (%)" = "percentage", "Gene count" = "numeric"), inline = TRUE)),
     column(3, sliderInput("mc_angle", "x-axis label angle", -90, 90, 0, step = 15)))
@@ -367,8 +400,8 @@ output$simp_ui <- renderUI({
   tagList(
     fluidRow(
       column(3, selectInput("sm_set", "Gene set", unique(idx$subset))),
-      column(3, selectInput("sm_tool", "Method", unique(idx$tool))),
-      column(3, selectInput("sm_ont", "Ontology", unique(idx$ont))),
+      column(3, selectInput("sm_tool", "Method", ora_tool_choices(idx$tool))),
+      column(3, selectInput("sm_ont", "Source", ora_ont_choices(idx$ont))),
       column(3, selectInput("sm_kind", "Simplification",
                             c("rrvgo" = "rrvgo", "clusterProfiler::simplify" = "cp")[c("rrvgo", "cp") %in% idx$kind]))),
     tabsetPanel(
@@ -436,6 +469,7 @@ output$sm_scatter <- renderUI(sm_images("scatter"))
 # ---- the main panel shows one tab per selected module (ORA and/or GSEA) ----
 output$enrich_tabs <- renderUI({
   mods <- input$enrich_modules %||% "ora"
-  panels <- list(ora = tabPanel("ORA", br(), ora_main_panel()), gsea = tabPanel("GSEA", br(), gsea_main_panel()))
-  do.call(tabsetPanel, c(list(id = "enrich_main"), unname(panels[intersect(c("ora", "gsea"), mods)])))
+  panels <- list(ora = tabPanel("ORA", br(), ora_main_panel()), gsea = tabPanel("GSEA", br(), gsea_main_panel()),
+                 flame = tabPanel("Flame", br(), flame_main_panel()))
+  do.call(tabsetPanel, c(list(id = "enrich_main"), unname(panels[intersect(c("ora", "gsea", "flame"), mods)])))
 })

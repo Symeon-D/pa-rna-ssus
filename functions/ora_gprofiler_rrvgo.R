@@ -18,7 +18,8 @@
 #'   Note: Only applies to gprofiler; other tools use their default corrections.
 #' @param ontologies A character vector of ontologies to test. Default is "GO:BP".
 #' @param ora_method Character vector. ORA method(s) to use.
-#'   Options: "gprofiler", "genecodis", "clusterprofiler". Default is "gprofiler".
+#'   Options: "gprofiler", "genecodis", "clusterprofiler", "enrichr", "string", "panther", "webgestalt", "reactome" (the tools of Flame;
+#'   which source each one offers: ORA_METHODS in ora_engines.R). Default is "gprofiler".
 #'   Can specify multiple methods (e.g., c("gprofiler", "clusterprofiler")).
 #' @param simplify Logical. Whether to run rrvgo simplification. Default is FALSE.
 #' @param cp_simplify Logical. Whether to run clusterProfiler's native simplify(). Default is FALSE.
@@ -28,6 +29,7 @@
 #' @param keyType Character. Gene ID type for clusterProfiler. Default is "SYMBOL".
 #' @param rrvgo_threshold Numeric. Similarity threshold for rrvgo. Default is 0.7.
 #' @param save_df Logical. If true it saves the enrichment result in a csv file.
+#' @param gmt_file Path of a GMT file with your own gene sets (source "CUSTOM").
 #' @param show_cluster_label Logical. If TRUE (default), the most significant term label
 #'   is printed at the top-left of each rrvgo scatter plot cluster. Set to FALSE to
 #'   suppress these labels.
@@ -40,6 +42,7 @@
 #'           <gSCS>/   (one sub-folder per correction method)
 #'         genecodis/
 #'         clusterprofiler/
+#'         enrichr/ string/ panther/ webgestalt/ reactome/   (each: <source>/GO_df_<tool>_<source>_....csv + plot)
 #'
 #' @export
 #'
@@ -84,7 +87,8 @@ run_ora_analysis_pipeline <- function(subsets_list,
                                       rrvgo_threshold = 0.7,
                                       save_df = TRUE,
                                       show_cluster_label = TRUE,
-                                      cp_correction_method = "BH") {
+                                      cp_correction_method = "BH",
+                                      gmt_file = NULL) {
 
   # =========================================================================
   # Helper: create dir if missing
@@ -125,7 +129,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
   }
 
   # Validate ora_method
-  valid_methods <- c("gprofiler", "genecodis", "clusterprofiler")
+  valid_methods <- names(ORA_METHODS)    # gprofiler, genecodis, clusterprofiler, enrichr, string, panther, webgestalt, reactome
   ora_method <- match.arg(ora_method, valid_methods, several.ok = TRUE)
 
   # Validate correction_method
@@ -137,16 +141,27 @@ run_ora_analysis_pipeline <- function(subsets_list,
   # Organism format conversion
   gc_organism <- if (!is.null(orgdb_info(organism))) orgdb_info(organism)$genecodis else organism
   rrvgo_organism <- if (!is.null(orgdb_info(organism))) orgdb_info(organism)$gprofiler else organism
+  org_taxid <- tryCatch(orgdb_info(organism)$taxid, error = function(e) NULL)   # GeneCodis / WebGestalt have other databases per organism
 
   make_dir(output_dir)
 
   outfix_base <- paste0("min_", min_genes, "_TS_",
                         if (is.null(max_term_size)) "NULL" else max_term_size)
 
+  # context of the engines of ora_engines.R (gene-set collections are built once per source and kept)
+  gs_cache <- new.env()
+  ctx <- list(orgdb = organism, keyType = keyType, gmt = gmt_file, correction = "BH", min_genes = min_genes,
+              min_ts = min_term_size, max_ts = max_term_size, top_n = top_n, cache_key = "",
+              gs = function(src) {
+                if (is.null(gs_cache[[src]])) gs_cache[[src]] <- geneset_collection(src, organism, keyType, gmt_file)
+                gs_cache[[src]]
+              })
+
   for (current_subset_name in names(subsets_list)) {
     message(paste("\n=== Processing subset:", current_subset_name, "==="))
 
     genes <- subsets_list[[current_subset_name]]
+    ctx$cache_key <- current_subset_name
 
     if (length(genes) < min_genes) {
       message(paste("  Skipping - only", length(genes), "genes (min:", min_genes, ")"))
@@ -162,10 +177,14 @@ run_ora_analysis_pipeline <- function(subsets_list,
       # Clean ontology string for use in filenames (e.g. "GO:BP" -> "GO_BP")
       clean_ont <- gsub(":", "_", select_ontology)
 
+      for (m in ora_method) if (!ora_supports(m, select_ontology, org_taxid))
+        message("    ", ORA_METHODS[[m]]$label, " does not offer ", source_label(select_ontology),
+                if (ora_supports(m, select_ontology)) " for this organism", " - skipped")
+
       # =====================================================================
       # GPROFILER — one sub-folder per ontology
       # =====================================================================
-      if ("gprofiler" %in% ora_method) {
+      if ("gprofiler" %in% ora_method && ora_supports("gprofiler", select_ontology)) {
         for (corr_method in correction_method) {
           message(paste("    Running: gprofiler with", corr_method, "correction"))
 
@@ -204,7 +223,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
               color_low = "blue", color_high = "red", lolipop_linewidth = 2
             )
 
-            if (simplify) {
+            if (simplify && select_ontology %in% GO_SOURCES) {
               message(paste("      Simplifying: gprofiler (", corr_method, ")"))
               rrvgo_result <- simplify_with_rrvgo(
                 GO_df = GO_df, ont = select_ontology, organism = rrvgo_organism,
@@ -240,7 +259,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
       # =====================================================================
       # GENECODIS
       # =====================================================================
-      if ("genecodis" %in% ora_method) {
+      if ("genecodis" %in% ora_method && ora_supports("genecodis", select_ontology, org_taxid)) {
         message("    Running: genecodis")
 
         tool_path <- make_dir(subset_path, "genecodis", clean_ont)
@@ -272,7 +291,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
             color_low = "blue", color_high = "red", lolipop_linewidth = 2
           )
 
-          if (simplify) {
+          if (simplify && select_ontology %in% GO_SOURCES) {
             message("      Simplifying: genecodis")
             rrvgo_result <- simplify_with_rrvgo(
               GO_df = GO_df, ont = select_ontology, organism = rrvgo_organism,
@@ -307,7 +326,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
       # =====================================================================
       # CLUSTERPROFILER
       # =====================================================================
-      if ("clusterprofiler" %in% ora_method) for (cp_corr in cp_correction_method) {
+      if ("clusterprofiler" %in% ora_method && select_ontology %in% GO_SOURCES) for (cp_corr in cp_correction_method) {
         message("    Running: clusterprofiler with ", cp_corr, " correction")
 
         tool_path <- make_dir(subset_path, "clusterprofiler", clean_ont)
@@ -341,7 +360,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
             color_low = "blue", color_high = "red", lolipop_linewidth = 2
           )
 
-          if (simplify) {
+          if (simplify && select_ontology %in% GO_SOURCES) {
             message("      Simplifying: clusterprofiler")
             rrvgo_result <- simplify_with_rrvgo(
               GO_df = GO_df, ont = select_ontology, organism = rrvgo_organism,
@@ -372,6 +391,28 @@ run_ora_analysis_pipeline <- function(subsets_list,
           message("      clusterprofiler: No significant terms")
         }
       }
+
+      # =====================================================================
+      # ENRICHR / STRING / PANTHER / WEBGESTALT / REACTOME, and clusterProfiler for the sources other than GO (ora_engines.R)
+      # =====================================================================
+      new_methods <- intersect(c("enrichr", "string", "panther", "webgestalt", "reactome"), ora_method)
+      if ("clusterprofiler" %in% ora_method && !(select_ontology %in% GO_SOURCES)) new_methods <- c("clusterprofiler", new_methods)
+      for (m in new_methods) {
+        if (!ora_supports(m, select_ontology, org_taxid)) next
+        corrs <- if (m == "clusterprofiler") cp_correction_method else "BH"
+        for (cc in corrs) {
+          message("    Running: ", m, if (m %in% c("clusterprofiler", "panther")) paste0(" with ", cc, " correction"))
+          tool_path <- make_dir(subset_path, m, clean_ont)
+          outfix <- paste0(clean_ont, "_", outfix_base, "_", m, if (m == "clusterprofiler") paste0("_", cc))
+          ctx$correction <- cc
+          GO_df <- tryCatch(run_ora_engine(m, genes, background, select_ontology, ctx),
+                            error = function(e) { message("      ", ORA_METHODS[[m]]$label, ": ", conditionMessage(e)); NULL })
+          ora_save_table(GO_df, tool = m, label = ORA_METHODS[[m]]$label, tool_path = tool_path, outfix = outfix,
+                         ont = select_ontology, top_n = top_n, save_df = save_df, simplify = simplify,
+                         rrvgo_organism = rrvgo_organism, rrvgo_threshold = rrvgo_threshold,
+                         show_cluster_label = show_cluster_label)
+        }
+      }
     }
   }
 
@@ -381,6 +422,7 @@ run_ora_analysis_pipeline <- function(subsets_list,
     message("\nApplying clusterProfiler::simplify() to the original result tables...")
     files <- list.files(output_dir, pattern = "\\.csv$", recursive = TRUE, full.names = TRUE)
     files <- files[!grepl("rrvgo|cpSimplified", basename(files))]
+    files <- files[grepl("^GO_", basename(dirname(files)))]      # simplify() needs GO terms
     for (f in files) {
       ont_f <- gsub("_", ":", basename(dirname(f)))            # GO_BP -> GO:BP
       df_f <- tryCatch(read.csv(f, check.names = FALSE, stringsAsFactors = FALSE), error = function(e) NULL)

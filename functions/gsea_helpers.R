@@ -37,6 +37,15 @@ go_set_genes <- function(orgdb, go_ids, id_type = "SYMBOL") {
 # work for any of them.
 # ---------------------------------------------------------------------------------------------
 GSEA_METHODS <- c("fgsea" = "fgsea", "clusterProfiler GSEA" = "clusterProfiler")
+
+# gene-set sources of GSEA: the GO ontologies keep their codes BP / MF / CC, every other source its key of genesets.R
+GSEA_GO_CODES <- c("BP", "MF", "CC")
+gsea_source_choices <- function() {
+  ch <- source_choices(NATIVE_SOURCES)
+  ch[["Gene Ontology"]] <- c("GO biological process" = "BP", "GO molecular function" = "MF", "GO cellular component" = "CC")
+  ch
+}
+gsea_src_label <- function(code) ifelse(code %in% GSEA_GO_CODES, paste0("GO:", code), source_label(code))
 gsea_method_label <- function(m) names(GSEA_METHODS)[match(m, GSEA_METHODS)]
 
 # clusterProfiler::GSEA() result -> the common table
@@ -84,20 +93,26 @@ run_gsea_cp <- function(stats_list, pathways, go_ids = NULL, min_size = 10, max_
 # Either `fit` (limma) or `stats_list` (named list contrast -> named ranking vector) is given.
 run_fgsea_app <- function(fit = NULL, orgdb, onts = "BP", coefs = NULL, min_size = 10, max_size = 500,
                           nperm = 10000, padj_filter = NULL, seed = SEED, save_dir = NULL,
-                          stats_list = NULL, id_type = "SYMBOL", methods = "fgsea") {
+                          stats_list = NULL, id_type = "SYMBOL", methods = "fgsea", gmt = NULL) {
   out <- list()
   for (o in onts) {
-    message("=== GSEA: GO:", o, " ===")
-    pw <- build_go_pathways(orgdb, o, id_type); gid <- attr(pw, "go_ids")
+    message("=== GSEA: ", gsea_src_label(o), " ===")
+    if (o %in% GSEA_GO_CODES) {
+      pw <- build_go_pathways(orgdb, o, id_type); gid <- attr(pw, "go_ids"); folder <- paste0("GO_", o)
+    } else {                                              # MSigDB collections, your own GMT: terms are named, there are no GO ids
+      gc <- geneset_collection(o, orgdb, id_type, gmt)
+      pw <- gc$sets; names(pw) <- make.unique(unname(gc$names[names(pw)]))
+      gid <- setNames(rep(NA_character_, length(pw)), names(pw)); folder <- o
+    }
     if ("fgsea" %in% methods)
       out$fgsea[[o]] <- run_fgsea(fit, pw, coef = coefs, min_size = min_size, max_size = max_size,
                                   nperm = nperm, seed = seed, padj_filter = padj_filter, stats_list = stats_list, go_ids = gid,
-                                  save_dir = if (is.null(save_dir)) NULL else file.path(save_dir, "fgsea", paste0("GO_", o)))
+                                  save_dir = if (is.null(save_dir)) NULL else file.path(save_dir, "fgsea", folder))
     if ("clusterProfiler" %in% methods) {
       if (is.null(stats_list)) stop("clusterProfiler GSEA needs the ranking statistics.")
       sl <- if (is.null(coefs)) stats_list else stats_list[coefs]
       out$clusterProfiler[[o]] <- run_gsea_cp(sl, pw, gid, min_size, max_size, min(nperm, 1000), seed, padj_filter,
-                                              if (is.null(save_dir)) NULL else file.path(save_dir, "clusterProfiler", paste0("GO_", o)))
+                                              if (is.null(save_dir)) NULL else file.path(save_dir, "clusterProfiler", folder))
     }
   }
   out
@@ -238,7 +253,7 @@ gsea_dot_data <- function(res, onts = names(res), contrasts = NULL) {
     d <- as.data.frame(res[[o]][[cn]]); if (!nrow(d)) next
     sp <- split_contrast(cn)
     d$le_size <- gsea_le_size(d$leadingEdge)
-    d$ontology <- paste0("GO:", o); d$contrast <- cn; d$numerator <- sp[1, 1]; d$denominator <- sp[1, 2]
+    d$ontology <- gsea_src_label(o); d$contrast <- cn; d$numerator <- sp[1, 1]; d$denominator <- sp[1, 2]
     d$direction <- ifelse(d$NES > 0, "Activated (NES > 0)", "Suppressed (NES < 0)")
     rows[[length(rows) + 1]] <- d[, c("pathway", "pval", "padj", "ES", "NES", "size", "le_size", "ontology", "contrast", "numerator", "denominator", "direction")]
   }
@@ -257,7 +272,7 @@ gsea_dot_select <- function(d, xvar, facet = "none", top_n = 5) {
 gsea_manhattan_data <- function(res, cn, onts = names(res), y = "padj") {
   rows <- lapply(intersect(onts, names(res)), function(o) {
     d <- res[[o]][[cn]]; if (is.null(d) || !nrow(d)) return(NULL)
-    d <- as.data.frame(d); d <- d[order(d$pathway), , drop = FALSE]; d$ontology <- rep(paste0("GO:", o), nrow(d))
+    d <- as.data.frame(d); d <- d[order(d$pathway), , drop = FALSE]; d$ontology <- rep(gsea_src_label(o), nrow(d))
     d$le_size <- gsea_le_size(d$leadingEdge)
     d[, c("pathway", "pval", "padj", "NES", "size", "le_size", "ontology")]
   })

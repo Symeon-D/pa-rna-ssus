@@ -12,7 +12,8 @@ if (FALSE) {
   # --- from install_packages.R ---
   library(zip); library(data.table); library(pdftools); library(cowplot); library(reshape2)
   library(stringr); library(httr); library(openxlsx); library(gprofiler2)
-  library(ggVennDiagram); library(ggvenn); library(jsonlite)
+  library(ggVennDiagram); library(ggvenn); library(jsonlite); library(readr)   # readr: faster quant.sf reading in tximport
+  library(msigdbr)   # MSigDB gene sets (ORA clusterProfiler / GSEA sources)
   library(rrcov); library(rrcovNA); library(MASS)
   library(pcaMethods); library(tximport); library(DESeq2); library(edgeR); library(RUVSeq); library(SummarizedExperiment); library(S4Vectors); library(ashr)
   library(clusterProfiler); library(rrvgo); library(fgsea); library(GO.db); library(GOSemSim)

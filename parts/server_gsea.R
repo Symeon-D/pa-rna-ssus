@@ -7,6 +7,7 @@ gsea_run <- reactiveVal(NULL)    # list(orgdb, idt) of the last run
 gsea_missing <- reactive({
   need <- c("fgsea", "data.table", "GO.db", "AnnotationDbi", "callr", input$ora_org)
   if ("clusterProfiler" %in% input$gsea_methods) need <- c(need, "clusterProfiler")
+  if (any(input$gsea_ont %in% names(MSIGDB_SOURCES))) need <- c(need, "msigdbr")
   need[!vapply(need, requireNamespace, logical(1), quietly = TRUE)]
 })
 
@@ -19,6 +20,19 @@ output$gsea_contrasts_ui <- renderUI({
     checkboxGroupInput("gsea_contrasts", "Contrasts", choices = cn, selected = cn))
 })
 
+# ranking statistic of each contrast: limma -> moderated t (a treat fit has none, so the contrasts fit is re-moderated with eBayes);
+# edgeR / DESeq2 -> the statistic stored in the result (signed sqrt(F) / Wald). Named numeric vectors (gene -> statistic).
+# Also used by the Flame module.
+gsea_rankings <- function(cns) {
+  r <- de_res(); req(r)
+  if (!is.null(r$cfit)) {
+    fe <- if (r$test == "eBayes") r$fit else
+      limma::eBayes(r$cfit, trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust))
+    lapply(setNames(cns, cns), function(cf) {
+      tt <- limma::topTable(fe, coef = cf, number = Inf, sort.by = "none"); setNames(tt$t, rownames(tt)) })
+  } else r$rank_stats[cns]
+}
+
 observeEvent(input$run_gsea, {
   if (is.null(de_res())) return(showNotification("Run the differential analysis first.", type = "error"))
   if (length(gsea_missing()))
@@ -27,24 +41,18 @@ observeEvent(input$run_gsea, {
     return(showNotification("Choose at least one contrast, one ontology and one method.", type = "error"))
   nn <- function(x) if (is.null(x) || is.na(x)) NULL else x
   nn_or <- function(x, default) if (is.null(x) || is.na(x)) default else x    # blank = no limit
-  r <- de_res(); idt <- ora_id_type()
-  # ranking = the test statistic: limma -> moderated t (a treat fit has none, so the contrasts fit is re-moderated with eBayes);
-  # edgeR / DESeq2 -> the statistic stored in the result (signed sqrt(F) / Wald)
+  gmt <- if (!is.null(input$gsea_gmt)) input$gsea_gmt$datapath else NULL
+  if ("CUSTOM" %in% input$gsea_ont && is.null(gmt)) return(showNotification("Upload a GMT file for 'Your own gene sets'.", type = "error"))
+  idt <- ora_id_type()
   fit <- NULL
-  if (!is.null(r$cfit)) {
-    fe <- if (r$test == "eBayes") r$fit else
-      limma::eBayes(r$cfit, trend = isTRUE(input$de_trend), robust = isTRUE(input$de_robust))
-    rk <- lapply(setNames(input$gsea_contrasts, input$gsea_contrasts), function(cf) {
-      tt <- limma::topTable(fe, coef = cf, number = Inf, sort.by = "none"); setNames(tt$t, rownames(tt)) })
-  } else rk <- r$rank_stats[input$gsea_contrasts]
-  stats_list <- lapply(rk, function(v) { names(v) <- strip_ids(names(v), idt); v })
+  stats_list <- lapply(gsea_rankings(input$gsea_contrasts), function(v) { names(v) <- strip_ids(names(v), idt); v })
   out <- file.path(session_tmp, paste0("GSEA_", format(Sys.time(), "%Y%m%d_%H%M%S")))
-  orgdb <- input$ora_org; run_info <- list(orgdb = orgdb, idt = id_keytype(idt))
+  orgdb <- input$ora_org; run_info <- list(orgdb = orgdb, idt = id_keytype(idt), gmt = gmt)
   start_job("GSEA", "run_fgsea_app",
     list(fit = fit, orgdb = orgdb, onts = input$gsea_ont, coefs = input$gsea_contrasts,
          stats_list = stats_list, id_type = id_keytype(idt), methods = input$gsea_methods,
          min_size = nn_or(input$gsea_min, 1), max_size = nn_or(input$gsea_max, 1e6), nperm = nn_or(input$gsea_nperm, 10000),
-         padj_filter = nn(input$gsea_padj), seed = SEED, save_dir = out),
+         padj_filter = nn(input$gsea_padj), seed = SEED, save_dir = out, gmt = gmt),
     on_done = function(res) {
       gsea_all(res); gsea_dir(out); gsea_stats(stats_list); gsea_run(run_info)
       if (dir.exists(out)) addResourcePath(paste0("gseares_", session$token), out)
@@ -102,7 +110,7 @@ gsea_res <- reactive({
       d <- gsea_filter(all[[m]][[o]][[cn]], a$padj, a$pval, a$dir, a$nes, a$smin, a$smax, a$le, a$kw)
       n1 <- nrow(d)
       if (a$simp && nrow(d) > 1) {
-        d <- tryCatch(gsea_simplify(d, a$engine, a$cut, ont = o, orgdb = info$orgdb),
+        d <- tryCatch(gsea_simplify(d, if (o %in% GSEA_GO_CODES) a$engine else "jaccard", a$cut, ont = o, orgdb = info$orgdb),
                       error = function(e) { showNotification(paste("Simplification failed:", conditionMessage(e)), type = "warning", id = "gsea_simp_err"); d })
         if ("kept" %in% names(d)) d <- d[d$kept, , drop = FALSE]
       }
@@ -135,7 +143,7 @@ output$gsea_files_ui <- renderUI({
     cn <- sub("_(fgsea|clusterProfiler)\\.csv$", "", basename(f)); ont <- sub("^GO_", "", parts[2])
     k <- if (!is.null(cnts) && identical(parts[1], attr(res_now, "method"))) cnts[cnts$ontology == ont & cnts$contrast == cn, , drop = FALSE] else NULL
     tags$tr(tags$td(cn), tags$td(gsea_method_label(parts[1])),
-            tags$td(sub("^GO_", "GO:", parts[2])), tags$td(basename(f)), tags$td(total), tags$td(n),
+            tags$td(gsea_src_label(ont)), tags$td(basename(f)), tags$td(total), tags$td(n),
             tags$td(if (!is.null(k) && nrow(k)) k$filtered else "-"),
             if (isTRUE(attr(res_now, "simplified"))) tags$td(if (!is.null(k) && nrow(k)) k$final else "-"),
             tags$td(tags$a(icon("download"), href = gsea_res_url(f), download = basename(f),
@@ -161,7 +169,7 @@ output$dl_gsea_csvs <- downloadHandler("GSEA_all_CSVs.zip", function(file) {
 gsea_pick_ui <- function(prefix) {
   r <- gsea_res(); validate(need(!is.null(r), "No GSEA results yet."))
   cn <- unique(unlist(lapply(r, names)))
-  fluidRow(column(3, selectInput(paste0(prefix, "_ont"), "Ontology", setNames(names(r), paste0("GO:", names(r))))),
+  fluidRow(column(3, selectInput(paste0(prefix, "_ont"), "Ontology", setNames(names(r), gsea_src_label(names(r))))),
            column(5, selectInput(paste0(prefix, "_cn"), "Contrast", cn)))
 }
 gsea_get <- function(prefix) {
@@ -210,7 +218,7 @@ gsea_nes_obj <- reactive({
 gsea_nes_h <- function() { d <- tryCatch(gsea_nes_obj()$data, error = function(e) NULL); if (is.null(d)) 400 else gsea_plot_h(d$pathway) }
 output$gsea_nes_plot <- renderPlot(gsea_nes_obj(), res = 100, height = function() gsea_nes_h())
 output$dl_gsea_nes <- downloadHandler(
-  filename = function() paste0("GSEA_enrichment_", gsub("[^A-Za-z0-9]+", "_", input$gn_cn %||% "contrast"), "_GO_", input$gn_ont %||% "", ".png"),
+  filename = function() paste0("GSEA_enrichment_", gsub("[^A-Za-z0-9]+", "_", input$gn_cn %||% "contrast"), "_", input$gn_ont %||% "", ".png"),
   content = function(file) ggplot2::ggsave(file, gsea_nes_obj(), width = 9, height = gsea_nes_h() / 100, dpi = 300, limitsize = FALSE))
 
 # ---- grouped dot plot: x = contrast / ontology / direction / numerator / denominator, optional facets ----
@@ -221,7 +229,7 @@ output$gsea_cmp_ctl <- renderUI({
   cn <- unique(unlist(lapply(r, names)))
   tagList(
     fluidRow(
-      column(4, checkboxGroupInput("gc_ont", "Ontologies", setNames(names(r), paste0("GO:", names(r))), selected = names(r), inline = TRUE)),
+      column(4, checkboxGroupInput("gc_ont", "Ontologies", setNames(names(r), gsea_src_label(names(r))), selected = names(r), inline = TRUE)),
       column(8, checkboxGroupInput("gc_cn", "Contrasts", cn, selected = cn, inline = TRUE))),
     fluidRow(
       column(3, selectInput("gc_x", "x axis", GSEA_DOT_VARS)),
@@ -271,7 +279,7 @@ output$gsea_man_ctl <- renderUI({
   r <- gsea_res(); validate(need(!is.null(r), "No GSEA results yet."))
   cn <- unique(unlist(lapply(r, names)))
   fluidRow(column(3, selectInput("gm_cn", "Contrast", cn)),
-           column(3, checkboxGroupInput("gm_ont", "Ontologies", setNames(names(r), paste0("GO:", names(r))), selected = names(r), inline = TRUE)),
+           column(3, checkboxGroupInput("gm_ont", "Ontologies", setNames(names(r), gsea_src_label(names(r))), selected = names(r), inline = TRUE)),
            column(2, selectInput("gm_y", "y axis", c("-log10(q-value = padj)" = "padj", "-log10(p-value)" = "pval"))),
            column(2, selectInput("gm_size", "Dot size", GSEA_SIZE)),
            column(2, numericInput("gm_lab", "Label the top N", 10, min = 0), checkboxInput("gm_shape", "Shape = direction", FALSE)))
@@ -307,7 +315,7 @@ output$gsea_d2_ctl <- renderUI({
   r <- gsea_res(); validate(need(!is.null(r), "No GSEA results yet."))
   cn <- unique(unlist(lapply(r, names)))
   validate(need(length(cn) >= 2, "The comparison needs at least two contrasts."))
-  fluidRow(column(2, selectInput("d2_ont", "Ontology", setNames(names(r), paste0("GO:", names(r))))),
+  fluidRow(column(2, selectInput("d2_ont", "Ontology", setNames(names(r), gsea_src_label(names(r))))),
            column(3, selectInput("d2_a", "Left side", cn, selected = cn[1])),
            column(3, selectInput("d2_b", "Right side", cn, selected = cn[2])),
            column(2, numericInput("d2_top", "Top pathways per side", 5, min = 1)),
@@ -378,12 +386,17 @@ gsea_rs_obj <- reactive({
   info <- gsea_run(); st <- gsea_stats()[[input$gr_cn]]
   req(info, st, length(input$gr_paths) > 0)
   d <- gsea_get("gr"); d <- d[match(input$gr_paths, d$pathway), , drop = FALSE]; d <- d[!is.na(d$pathway), , drop = FALSE]
-  validate(need(nrow(d) > 0 && !all(is.na(d$go_id)), "The running score needs GO terms with ids."))
-  sets <- go_set_genes(info$orgdb, d$go_id, info$idt)
+  ont <- input$gr_ont; is_go <- ont %in% GSEA_GO_CODES
+  validate(need(nrow(d) > 0 && (!is_go || !all(is.na(d$go_id))), "The running score needs GO terms with ids."))
+  sets <- if (is_go) go_set_genes(info$orgdb, d$go_id, info$idt) else {
+    gc <- geneset_collection(ont, info$orgdb, info$idt, info$gmt)          # same names as in the run
+    setNames(gc$sets, make.unique(unname(gc$names[names(gc$sets)])))
+  }
+  gset <- function(i) if (is_go) sets[[d$go_id[i]]] else sets[[d$pathway[i]]]
   st <- sort(st, decreasing = TRUE)
   pn <- c("Running enrichment score", "Gene-set hits", "Ranked statistic")
   cv <- do.call(rbind, lapply(seq_len(nrow(d)), function(i) {
-    s <- gsea_running_score(st, sets[[d$go_id[i]]]); s$gene <- names(st)
+    s <- gsea_running_score(st, gset(i)); s$gene <- names(st)
     s$label <- sprintf("%s (NES %.2f, q %.2g)", stringr::str_trunc(d$pathway[i], 70), d$NES[i], d$padj[i]); s$i <- i; s }))
   lv <- unique(cv$label); cv$label <- factor(cv$label, levels = lv)
   tk <- cv[cv$hit, ]; tk$ymin <- tk$i - 1; tk$ymax <- tk$i
