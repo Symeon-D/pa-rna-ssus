@@ -256,6 +256,12 @@ ruv_controls <- function(counts, md, protect, n_ctrl = 1000) {
   names(sort(p, decreasing = TRUE))[seq_len(min(as.integer(n_ctrl), length(p)))]
 }
 
+# RUVSeq is optional. The hosted (Connect Cloud) install leaves it out: RUVSeq -> EDASeq -> ShortRead is too big to install there.
+# Functions are fetched with getExportedValue() and the package is checked with system.file(), so the deployment manifest
+# scanner does not see a dependency on it.
+ruv_available <- function() nzchar(system.file(package = "RUVSeq"))
+ruv_fun <- function(name) getExportedValue("RUVSeq", name)
+
 # engine: "svaseq" | "ruvg" | "ruvs" | "ruvr". counts: genes x samples (filtered); md: sample sheet (rownames = samples)
 # Same return shape as run_sva(): list(n_est, n_used, sv) so the Batch & SVA tab and the DE design can use it unchanged.
 run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, md, protect, adjust = character(0),
@@ -279,7 +285,7 @@ run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, 
     W <- sva::svaseq(dat, mod_full, mod_null, n.sv = n_use)$sv
     prefix <- "SV"
   } else {
-    if (!requireNamespace("RUVSeq", quietly = TRUE)) stop("The 'RUVSeq' package is not installed.")
+    if (!ruv_available()) stop("The RUV methods are not available on this installation (the RUVSeq package is not installed).")
     k <- if (n_given) as.integer(n_sv) else 2L
     n_est <- k; n_use <- k
     if (k < 1) return(list(n_est = k, n_used = 0L, sv = NULL))
@@ -289,13 +295,13 @@ run_sv_counts <- function(engine = c("svaseq", "ruvg", "ruvs", "ruvr"), counts, 
       y <- edgeR::calcNormFactors(edgeR::DGEList(counts))
       y <- edgeR::estimateGLMTagwiseDisp(edgeR::estimateGLMCommonDisp(y, mod_prot), mod_prot)
       res <- stats::residuals(edgeR::glmFit(y, mod_prot), type = "deviance")
-      W <- RUVSeq::RUVr(counts, rownames(counts), k = k, residuals = res)$W
+      W <- ruv_fun("RUVr")(counts, rownames(counts), k = k, residuals = res)$W
     } else {
       ctrl <- ruv_controls(counts, md, protect, n_ctrl)
-      if (engine == "ruvg") W <- RUVSeq::RUVg(counts, ctrl, k = k)$W
+      if (engine == "ruvg") W <- ruv_fun("RUVg")(counts, ctrl, k = k)$W
       else {
         grp <- as.character(interaction(md[, protect, drop = FALSE], drop = TRUE))
-        W <- RUVSeq::RUVs(counts, ctrl, k = k, scIdx = RUVSeq::makeGroups(grp))$W
+        W <- ruv_fun("RUVs")(counts, ctrl, k = k, scIdx = ruv_fun("makeGroups")(grp))$W
       }
     }
   }
